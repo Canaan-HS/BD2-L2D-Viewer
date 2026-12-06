@@ -33,7 +33,7 @@ jobs:
 
       - name: Compare with upstream
         id: compare
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           UPSTREAM_REPO: ${{ env.UPSTREAM_REPO }}
         with:
@@ -59,7 +59,7 @@ jobs:
       - name: Merge upstream via GitHub native sync
         id: merge
         if: steps.compare.outputs.behind_by != '0'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.SYNC_TOKEN }}
           script: |
@@ -86,7 +86,7 @@ jobs:
 
       - name: Verify merge was recorded
         if: steps.merge.outputs.result == 'merged'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           UPSTREAM_REPO: ${{ env.UPSTREAM_REPO }}
         with:
@@ -112,7 +112,7 @@ jobs:
 
       - name: Open or update review pull request
         if: steps.merge.outputs.result == 'conflict'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           UPSTREAM_REPO: ${{ env.UPSTREAM_REPO }}
           REVIEW_TITLE: ${{ env.REVIEW_TITLE }}
