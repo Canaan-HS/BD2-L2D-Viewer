@@ -73,18 +73,24 @@ jobs:
           ref: main
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN }}
+          persist-credentials: false
 
       - name: Partially sync and prepare conflict branch
         id: partial
         if: steps.merge.outputs.merge_status == 'conflict'
         env:
           CONFLICT_BRANCH: automation/upstream-conflicts
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
 
           git config user.name "Canaan-HS"
           git config user.email "c8anaan9hs75@gmail.com"
+
+          SYNC_URL="https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          BOT_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git fetch --no-tags upstream main
@@ -94,8 +100,10 @@ jobs:
           : > "$FILES"
 
           if git merge --no-commit --no-ff upstream/main; then
-            git commit -m "Merge upstream ${UPSTREAM_REPO}/main"
-            git push origin HEAD:main
+            if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+              git commit -m "Merge upstream ${UPSTREAM_REPO}/main"
+              git push "$SYNC_URL" HEAD:main
+            fi
             echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -120,7 +128,7 @@ jobs:
 
           if [[ "$TREE" != "$(git rev-parse 'HEAD^{tree}')" ]]; then
             BASE=$(git commit-tree "$TREE" -p HEAD -m "Sync non-conflicting upstream changes")
-            git push origin "$BASE:refs/heads/main"
+            git push "$BOT_URL" "$BASE:refs/heads/main"
           fi
 
           git merge --abort
@@ -141,7 +149,7 @@ jobs:
 
           TREE=$(git write-tree)
           MERGE_COMMIT=$(git commit-tree "$TREE" -p "$BASE" -p upstream/main -m "Prepare upstream conflict review")
-          git push --force origin "$MERGE_COMMIT:refs/heads/$CONFLICT_BRANCH"
+          git push --force "$BOT_URL" "$MERGE_COMMIT:refs/heads/$CONFLICT_BRANCH"
 
           delimiter="EOF_$(date +%s%N)"
           {
