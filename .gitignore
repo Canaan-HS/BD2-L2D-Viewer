@@ -1,0 +1,50 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+.DS_Store
+dist
+dist-ssr
+coverage
+*.local
+
+/cypress/videos/
+/cypress/screenshots/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+*.tsbuildinfo
+
+# Generated rewrite data and media
+/public/data/
+/public/assets/spine/
+/public/assets/backgrounds/
+/public/assets/audio/
+/public/assets/scenes/
+/public/assets/fated-guests/
+/public/assets/ui/
+/public/assets/portraits/
+/public/assets/images/
+
+# Asset preparation workspace
+/.scene-updates/
+
+# Local legacy archives
+/src/assets/spines/
+/src/assets/audios/
+/src/assets/char_icons/
+/src/utils/character_list.ts
