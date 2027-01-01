@@ -195,6 +195,8 @@ const {
     onResizeHandlePointerDown
 } = useCustomBackground(stageView, customBackgroundUrl);
 
+const idleActive = computed(() => idle.value && !layers.value?.state.picking && !editingBackground.value);
+
 function onBackgroundFile(event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -345,11 +347,17 @@ function zoomWithWheel(event: WheelEvent) {
 
 let idleTimer = 0;
 
-// Stage buttons fade after a moment without pointer input, so they stay out of the way while watching.
+// Stage buttons, playback bar, and the fullscreen cursor fade after a moment without input.
+// Blur any focused control inside the stage so focus never keeps one overlay visible while others hide.
 function wake() {
     idle.value = false;
     window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(() => { idle.value = true; }, 2500);
+    idleTimer = window.setTimeout(() => {
+        const active = document.activeElement as HTMLElement | null;
+        if (active && frame.value?.contains(active))
+            active.blur();
+        idle.value = true;
+    }, 2000);
 }
 
 function togglePanel(side: "left" | "right") {
@@ -499,6 +507,14 @@ watch([fullscreen, playing, ready], ([active, isPlaying, isReady]) => {
         controlsHidden.value = false;
 }, { flush: "sync" });
 
+watch(fullscreen, (active) => {
+    if (active)
+    {
+        (document.activeElement as HTMLElement | null)?.blur();
+        wake();
+    }
+});
+
 watch(playing, (value) => {
     if (isCinematic.value)
         return;
@@ -574,14 +590,20 @@ onBeforeUnmount(() => {
         />
 
         <main class="stage" :aria-label="catalog.selected?.label ?? t('stage.viewer')">
-            <div ref="frame" class="frame" :class="{ 'fullscreen-view': fullscreen }" :data-fullscreen="fullscreen">
+            <div
+                ref="frame"
+                class="frame"
+                :class="{ 'fullscreen-view': fullscreen, idle: idleActive, 'cursor-hidden': fullscreen && idleActive }"
+                :data-fullscreen="fullscreen"
+                @pointermove="wake"
+                @pointerdown="wake"
+                @focusin="wake"
+                @keydown="wake"
+            >
                 <div
                     ref="stageView"
                     class="view"
-                    :class="{ idle: idle && playing && !layers?.state.picking && !editingBackground }"
                     :style="{ backgroundColor: settings.background }"
-                    @pointermove="wake"
-                    @pointerdown="wake"
                 >
                     <div v-if="backgroundReady" class="bg-image-wrapper" :style="backgroundRectStyle" @pointerdown="onBackgroundPointerDown">
                         <img :src="backgroundImage.src" alt="" draggable="false">
@@ -834,11 +856,16 @@ onBeforeUnmount(() => {
 }
 
 .frame {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
     width: 100%;
     height: 100%;
     background: var(--bg);
+    transition: grid-template-rows 0.25s;
+}
+
+.frame.idle {
+    grid-template-rows: minmax(0, 1fr) 0fr;
 }
 
 .frame.fullscreen-view {
@@ -913,8 +940,29 @@ onBeforeUnmount(() => {
     transition: opacity 0.25s;
 }
 
-.view.idle .overlay:not(:hover, :focus-within) {
+.frame .playback-bar {
+    min-height: 0;
+    overflow: hidden;
+    transition: opacity 0.25s, padding 0.25s, border-width 0.25s;
+}
+
+.frame.idle .overlay {
     opacity: 0;
+}
+
+.frame.idle .playback-bar {
+    opacity: 0;
+    padding-block: 0;
+    border-top-width: 0;
+}
+
+.frame.cursor-hidden,
+.frame.cursor-hidden * {
+    cursor: none;
+}
+
+.frame.cursor-hidden .show-controls {
+    cursor: pointer;
 }
 
 .tools {
