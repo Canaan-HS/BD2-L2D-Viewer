@@ -7,6 +7,8 @@ import externalModelsPlugin from "./scripts/vite-plugin-external-models.ts";
 
 // https://vite.dev/config/
 export default defineConfig({
+    // Relative base keeps assets working on both the root and /<repo>/ GitHub Pages subpath.
+    base: "./",
     plugins: [vue(), tailwindcss(), externalModelsPlugin()],
     resolve: {
         alias: {
