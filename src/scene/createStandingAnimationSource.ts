@@ -4,12 +4,14 @@ import type { ScreenshotOptions } from "./captureScreenshot";
 import type { ExportCamera } from "./createAnimationSource";
 import type { SceneMedia } from "@/spine/loadSceneMedia";
 import type { SkeletonData } from "@esotericsoftware/spine-pixi-v7";
+import type { SpineLibrary } from "@/spine/loadSpineRuntime";
 
 import { createAnimationSource } from "./createAnimationSource";
 
 export function createStandingAnimationSource(
     standing: StandingScene,
     data: SkeletonData,
+    lib: SpineLibrary,
     animation: string,
     options: ScreenshotOptions,
     view: ExportCamera,
@@ -52,7 +54,7 @@ export function createStandingAnimationSource(
     };
 
     const resources: SceneMedia = {
-        items: new Map([["export-model", { kind: "spine", data }]]),
+        items: new Map([["export-model", { kind: "spine", data, lib }]]),
         textures: new Set(),
         dispose() {}
     };
@@ -69,7 +71,7 @@ export function createStandingAnimationSource(
         const spine = graph.spines.get(component.id)!;
         spine.state.clearTracks();
         spine.skeleton.setToSetupPose();
-        spine.skeleton.physicsConstraints.forEach((constraint) => constraint.reset());
+        spine.skeleton.physicsConstraints?.forEach((constraint) => constraint.reset());
 
         sequence.forEach((entry, index) => {
             if (index === 0)

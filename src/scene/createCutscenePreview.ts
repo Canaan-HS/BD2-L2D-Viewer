@@ -576,7 +576,7 @@ export async function createCutscenePreview(
 
                 const key = sceneGraphKey(nextScene);
                 reused = !!graph && key !== undefined && key === graphKey &&
-                    [...graph.spines.values()].every((spine) => spine.skeleton.data.physicsConstraints.length === 0);
+                    [...graph.spines.values()].every((spine) => !spine.skeleton.data.physicsConstraints?.length);
 
                 if (reused)
                 {

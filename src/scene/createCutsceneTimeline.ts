@@ -236,7 +236,7 @@ export function createCutsceneTimeline(scene: CutsceneScene, graph: CutsceneGrap
 
                 spine.skeleton.setToSetupPose();
                 spine.skeleton.time = 0;
-                spine.skeleton.physicsConstraints.forEach((constraint) => constraint.reset());
+                spine.skeleton.physicsConstraints?.forEach((constraint) => constraint.reset());
 
                 spine.skeleton.scaleX = component.flipX ? -1 : 1;
                 spine.skeleton.scaleY = component.flipY ? -1 : 1;
@@ -318,7 +318,7 @@ export function createCutsceneTimeline(scene: CutsceneScene, graph: CutsceneGrap
             if (duration !== null && timeSeconds > duration)
                 throw new Error("Seek time exceeds the cutscene duration.");
 
-            deferWorld = preview && duration !== null && [...graph.spines.values()].every(spine => spine.skeleton.physicsConstraints.length === 0);
+            deferWorld = preview && duration !== null && [...graph.spines.values()].every(spine => !spine.skeleton.physicsConstraints?.length);
 
             try
             {

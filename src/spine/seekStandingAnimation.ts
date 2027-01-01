@@ -26,7 +26,7 @@ export function seekStandingAnimation(spine: LayeredSpine, time: number): void {
     spine.state.clearTracks();
     spine.skeleton.setToSetupPose();
     spine.skeleton.time = 0;
-    spine.skeleton.physicsConstraints.forEach((constraint) => constraint.reset());
+    spine.skeleton.physicsConstraints?.forEach((constraint) => constraint.reset());
 
     const first = sequence[0];
     const active = spine.state.setAnimation(0, first.animation, time === duration ? false : first.loop);
@@ -37,11 +37,11 @@ export function seekStandingAnimation(spine: LayeredSpine, time: number): void {
 
     spine.update(0);
 
-    const steps = Math.ceil(time * 120);
+    const steps = spine.skeleton.physicsConstraints?.length ? Math.ceil(time * 120) : 1;
 
     for (let frame = 1, elapsed = 0; frame <= steps; frame++)
     {
-        const next = Math.min(time, frame / 120);
+        const next = frame === steps ? time : frame / 120;
         spine.update(next - elapsed);
         elapsed = next;
     }

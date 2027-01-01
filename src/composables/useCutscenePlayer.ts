@@ -1,8 +1,8 @@
-import type { CutscenePreviewEntry } from "@/data/loadCutscenePreviewIndex";
+import type { CutscenePreviewEntry } from "@/data/loadCatalog";
 import type { CutsceneScene } from "@/data/loadCutsceneScene";
 import type { CutscenePreview, CutscenePreviewSnapshot } from "@/scene/createCutscenePreview";
 import type { ScreenshotOptions } from "@/scene/captureScreenshot";
-import type { ImportedSpinePreset } from "@/data/applyImportedSpine";
+import type { MediaOverrides } from "@/data/applyImportedSpine";
 import type { Ref } from "vue";
 
 import { loadCutsceneScene } from "@/data/loadCutsceneScene";
@@ -16,7 +16,7 @@ import { onBeforeUnmount, ref, shallowRef, watch, computed } from "vue";
 export function useCutscenePlayer(
     host: Ref<HTMLDivElement | null>,
     entry: Readonly<Ref<CutscenePreviewEntry | undefined>>,
-    preset?: Readonly<Ref<ImportedSpinePreset | undefined>>,
+    overrides?: Readonly<Ref<MediaOverrides | undefined>>,
     onComplete?: () => boolean
 ) {
     const settings = useSettingsStore();
@@ -36,7 +36,7 @@ export function useCutscenePlayer(
     let player: CutscenePreview | undefined;
     let creating: Promise<CutscenePreview> | undefined;
     let currentScene: CutsceneScene | undefined;
-    let appliedPreset: ImportedSpinePreset | undefined;
+    let appliedPreset: MediaOverrides | undefined;
     let continuePlayback = false;
     let abSeeking = false;
 
@@ -155,7 +155,7 @@ export function useCutscenePlayer(
 
             if (!scene)
             {
-                scene = (await loadCutsceneScene(selected.catalogUrl, current.signal, selected.variant)).scene;
+                scene = (await loadCutsceneScene(selected.catalogUrl, current.signal)).scene;
                 current.signal.throwIfAborted();
 
                 scenes.set(key, scene);
@@ -169,7 +169,7 @@ export function useCutscenePlayer(
                 scenes.set(key, scene);
             }
 
-            const selectedPreset = preset?.value;
+            const selectedPreset = overrides?.value;
             scene = applyLoadingPreferences(applyImportedCutscene(scene, selectedPreset), settings.loadBackgrounds, settings.loadAudio);
 
             current.signal.throwIfAborted();
@@ -214,7 +214,7 @@ export function useCutscenePlayer(
             await created.setScene(scene, current.signal, language);
             current.signal.throwIfAborted();
 
-            created.setSpeed(store.speed);
+            created.setSpeed(settings.speed);
             created.setVolume(settings.volume);
             created.setLooping(settings.autoPlayAndLoop && !autoAdvance.value);
             created.setStopAfterCycle(autoAdvance.value);
@@ -248,7 +248,7 @@ export function useCutscenePlayer(
 
     watch(() => store.selectedId, close, { flush: "sync" });
 
-    watch([entry, () => preset?.value], () => {
+    watch([entry, () => overrides?.value], () => {
         if (entry.value)
             invalidate();
         else
@@ -267,7 +267,7 @@ export function useCutscenePlayer(
         void load(preserve);
     }, { immediate: true, flush: "post" });
 
-    watch(() => store.speed, (value) => {
+    watch(() => settings.speed, (value) => {
         void control((current) => current.setSpeed(value));
     });
 

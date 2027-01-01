@@ -1,3 +1,4 @@
+import { t } from "@/i18n";
 import type { AnimationSource } from "./createAnimationSource";
 
 import { renderAnimationAudio } from "./renderAnimationAudio";
@@ -85,7 +86,7 @@ export async function exportAnimation(
                 signal.throwIfAborted();
 
                 await zip.add(`frames/${String(frame).padStart(6, "0")}.png`, new BlobReader(blob));
-                progress((frame + 1) / count * 0.99, `Preparing frame ${frame + 1} of ${count}`);
+                progress((frame + 1) / count * 0.99, t("export.progressFrame", { n: frame + 1, total: count }));
 
                 if (frame % 5 === 0)
                     await yieldControl();
@@ -102,10 +103,10 @@ export async function exportAnimation(
             }, null, 4)));
 
             signal.throwIfAborted();
-            progress(0.99, "Finishing ZIP");
+            progress(0.99, t("export.finishingZip"));
             const result = await zip.close();
             signal.throwIfAborted();
-            progress(1, "ZIP ready");
+            progress(1, t("export.zipReady"));
             return { blob: result, fallback: false };
         }
         catch (error)
@@ -162,12 +163,12 @@ export async function exportAnimation(
     signal.throwIfAborted();
     if (!codec)
     {
-        progress(0, "WebCodecs unavailable; using MediaRecorder");
+        progress(0, t("export.useRecorder"));
         const blob = await exportAnimationMediaRecorder(source, options, signal, progress);
         return { blob, fallback: true };
     }
 
-    progress(0, "Checking export colors");
+    progress(0, t("export.checkingColors"));
     const colorSpace = await measureAnimationColorSpace(
         source.canvas.width,
         source.canvas.height,
@@ -203,7 +204,7 @@ export async function exportAnimation(
 
         if (!supported && audioCodec === "aac")
         {
-            progress(0, "Preparing audio encoder");
+            progress(0, t("export.audioEncoder"));
 
             const { registerAacEncoder } = await import("@mediabunny/aac-encoder");
             signal.throwIfAborted();
@@ -247,7 +248,7 @@ export async function exportAnimation(
         await output.start();
 
         const audioJob = audio ? (async () => {
-            progress(0, "Preparing audio");
+            progress(0, t("export.preparingAudio"));
 
             const buffer = await renderAnimationAudio(selectedAudio, duration, options.speed, signal);
             signal.throwIfAborted();
@@ -262,7 +263,7 @@ export async function exportAnimation(
                 source.render(frame / options.fps * options.speed);
 
                 await video.add(frame / options.fps, 1 / options.fps);
-                progress((frame + 1) / count * 0.95, `Preparing frame ${frame + 1} of ${count}`);
+                progress((frame + 1) / count * 0.95, t("export.progressFrame", { n: frame + 1, total: count }));
 
                 if (frame % 5 === 0)
                     await yieldControl();
@@ -288,7 +289,7 @@ export async function exportAnimation(
             throw failed.reason;
 
         signal.throwIfAborted();
-        progress(0.95, "Finishing animation");
+        progress(0.95, t("export.finishing"));
 
         await output.finalize();
         signal.throwIfAborted();
@@ -296,7 +297,7 @@ export async function exportAnimation(
         if (!target.buffer)
             throw new Error("The encoder produced no animation.");
 
-        progress(1, "Ready");
+        progress(1, t("export.ready"));
         return {
             blob: new Blob([target.buffer], { type: options.format === "mp4" ? "video/mp4" : "video/webm" }),
             fallback: false
@@ -355,7 +356,7 @@ async function exportAnimationMediaRecorder(
 
         if (options.includeAudio && selectedAudio.cues.length)
         {
-            progress(0, "Preparing fallback audio");
+            progress(0, t("export.fallbackAudio"));
             const buffer = await renderAnimationAudio(selectedAudio, duration, options.speed, signal);
             signal.throwIfAborted();
 
@@ -409,7 +410,7 @@ async function exportAnimationMediaRecorder(
                 signal.throwIfAborted();
                 const started = performance.now();
                 source.render(frame / options.fps * options.speed);
-                progress((frame + 1) / count * 0.95, `Recording frame ${frame + 1} of ${count}${transparentNote}`);
+                progress((frame + 1) / count * 0.95, `${t("export.recording", { n: frame + 1, total: count })}${transparentNote}`);
                 await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, frameMs - (performance.now() - started))));
             }
 
@@ -419,7 +420,7 @@ async function exportAnimationMediaRecorder(
             await stopped;
             signal.throwIfAborted();
 
-            progress(1, "Ready");
+            progress(1, t("export.ready"));
             return new Blob(chunks, { type: recorder.mimeType || mimeType });
         }
         finally

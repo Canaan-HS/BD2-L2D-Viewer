@@ -2,6 +2,7 @@ import type { LayeredSpine } from "@/spine/LayeredSpine";
 
 import { Application, Container, Mesh, Point, type DisplayObject } from "pixi.js";
 import { reactive } from "vue";
+import { t } from "@/i18n";
 
 export type SceneLayers = ReturnType<typeof createSceneLayers>;
 
@@ -58,13 +59,20 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
     let hoverFrame: number | undefined;
     let hoverEvent: PointerEvent | undefined;
     let disposed = false;
+    let highlighted = false;
+
+    function meshById(key: string): Mesh | undefined {
+        const [id, slot] = JSON.parse(key) as [string, string?];
+
+        return slot === undefined ? images.get(id) : spines.get(id)?.layerMeshes.get(slot);
+    }
 
     function meshes() {
         const result = new Map<DisplayObject, string>();
 
         for (const [id, spine] of spines)
         {
-            for (const [slot, mesh] of spine.getLayerMeshes())
+            for (const [slot, mesh] of spine.layerMeshes)
                 result.set(mesh, layerKey(id, slot));
         }
 
@@ -82,6 +90,13 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
     }
 
     function draw() {
+        const locked = state.picking ? state.selected : "";
+        const preview = state.preview;
+        if (!locked && !preview && !highlighted)
+            return;
+
+        highlighted = Boolean(locked || preview);
+
         const context = overlay.getContext("2d");
         if (!context)
             return;
@@ -100,13 +115,11 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
 
-        const locked = state.picking ? state.selected : "";
-        const preview = state.preview;
-        const byId = meshes();
+        const point = new Point();
 
         function stroke(id: string, fill: string, outline: string) {
-            const mesh = [...byId].find(([, key]) => key === id)?.[0];
-            if (!(mesh instanceof Mesh) || !mesh.worldVisible || !mesh.renderable || mesh.worldAlpha <= 0)
+            const mesh = meshById(id);
+            if (!mesh || !mesh.worldVisible || !mesh.renderable || mesh.worldAlpha <= 0)
                 return;
 
             const vertices = mesh.geometry.getBuffer("aVertexPosition").data;
@@ -118,7 +131,8 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
                 for (let corner = 0; corner < 3; corner++)
                 {
                     const offset = indices[index + corner] * 2;
-                    const point = mesh.worldTransform.apply(new Point(vertices[offset], vertices[offset + 1]));
+                    point.set(vertices[offset], vertices[offset + 1]);
+                    mesh.worldTransform.apply(point, point);
 
                     if (corner === 0)
                         ctx.moveTo(point.x, point.y);
@@ -350,10 +364,10 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
 
             state.items = [...spines].flatMap(([id, spine], index) => spine.skeleton.slots.map((slot) => ({
                 id: layerKey(id, slot.data.name),
-                label: `${spines.size > 1 ? `Model ${index + 1} · ` : ""}${slot.data.name}`
+                label: `${spines.size > 1 ? `${t("layers.model", { n: index + 1 })} · ` : ""}${slot.data.name}`
             }))).concat([...images.keys()].map((id, index) => ({
                 id: layerKey(id),
-                label: `Background ${index + 1}`
+                label: t("layers.background", { n: index + 1 })
             })));
 
             const ids = new Set(state.items.map((item) => item.id));

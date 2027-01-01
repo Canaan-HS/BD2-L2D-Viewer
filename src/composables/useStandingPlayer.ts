@@ -1,9 +1,9 @@
-import type { StandingPreviewEntry } from "@/data/loadStandingPreviewIndex";
+import type { StandingPreviewEntry } from "@/data/loadCatalog";
 import type { StandingVoices } from "@/audio/createStandingVoices";
 import type { StandingPlayer, StandingPlaybackSnapshot } from "@/spine/createStandingPreview";
 import type { ScreenshotOptions } from "@/scene/captureScreenshot";
 import type { StandingScene } from "@/data/loadStandingScene";
-import type { ImportedSpinePreset } from "@/data/applyImportedSpine";
+import type { MediaOverrides } from "@/data/applyImportedSpine";
 import type { Ref } from "vue";
 
 import { loadStandingScene } from "@/data/loadStandingScene";
@@ -18,7 +18,7 @@ export function useStandingPlayer(
     host: Ref<HTMLDivElement | null>,
     entry: Readonly<Ref<StandingPreviewEntry | undefined>>,
     localScene?: Readonly<Ref<StandingScene | undefined>>,
-    preset?: Readonly<Ref<ImportedSpinePreset | undefined>>
+    overrides?: Readonly<Ref<MediaOverrides | undefined>>
 ) {
     const store = useViewerStore();
     const settings = useSettingsStore();
@@ -153,7 +153,7 @@ export function useStandingPlayer(
 
         try
         {
-            const scene = localScene?.value ?? applyImportedStanding(await loadStandingScene(selected.catalogUrl, current.signal), preset?.value);
+            const scene = localScene?.value ?? applyImportedStanding(await loadStandingScene(selected.catalogUrl, current.signal), overrides?.value);
             scene.animationMap = selected.animationMap;
 
             current.signal.throwIfAborted();
@@ -193,7 +193,7 @@ export function useStandingPlayer(
             player = created;
 
             created.setAnimation(store.animation);
-            created.setSpeed(store.speed);
+            created.setSpeed(settings.speed);
             created.setPlaying(store.playing);
 
             layers.value = created.layers;
@@ -210,7 +210,13 @@ export function useStandingPlayer(
 
     const selectionVersion = ref(0);
 
-    watch([entry, () => preset?.value], () => {
+    watch([
+        () => entry.value?.id,
+        () => entry.value?.catalogUrl,
+        () => entry.value?.animationMap,
+        () => localScene?.value,
+        () => overrides?.value
+    ], () => {
         close();
         selectionVersion.value++;
     }, { flush: "sync" });
@@ -219,10 +225,10 @@ export function useStandingPlayer(
         void reload();
     }, { immediate: true, flush: "post" });
 
-    watch([() => settings.audioLanguage, () => settings.loadAudio], () => { voicesReady = loadVoices(); });
+    watch([() => settings.audioLanguage, () => settings.loadAudio, () => entry.value?.voices], () => { voicesReady = loadVoices(); });
     watch(() => store.animation, (name) => player?.setAnimation(name));
     watch(() => store.playing, (value) => player?.setPlaying(value));
-    watch(() => store.speed, (value) => player?.setSpeed(value));
+    watch(() => settings.speed, (value) => player?.setSpeed(value));
     watch(() => settings.volume, (value) => voices?.setVolume(value));
 
     onBeforeUnmount(close);

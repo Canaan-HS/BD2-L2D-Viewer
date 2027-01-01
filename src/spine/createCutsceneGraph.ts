@@ -6,7 +6,7 @@ import type { SpatialMatrix } from "@/scene/createSpatialMatrix";
 import { resolveRectLayout } from "./resolveRectLayout";
 import { createImageGeometry } from "@/scene/createImageGeometry";
 import { createProjectedChildMatrix } from "@/scene/createProjectedChildMatrix";
-import { SceneSpine } from "./SceneSpine";
+import { sceneSpineClass, type SceneSpine } from "./SceneSpine";
 import { SceneSlotMesh } from "./SceneSlotMesh";
 import { MobileMultiplySlotMesh } from "./MobileMultiplySlotMesh";
 import { SpriteDefaultImageMaterial } from "./SpriteDefaultImageMaterial";
@@ -52,6 +52,7 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
     root.sortableChildren = scene.nodes.some((node) => node.components.some((component) => component.kind === "image" && component.worldSprite));
 
     const nodes = new Map<string, SceneNode>();
+    const owners = new Map<SceneComponent, SceneNode>();
     const containers = new Map<string, Container>();
     const sizes = new Map<string, Vec2>();
     const spines = new Map<string, SceneSpine>();
@@ -62,17 +63,17 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
         resize(size: Vec2, pivot: Vec2, uv: Extract<SceneComponent, { kind: "image" }>["uvRect"]): void;
     }>();
 
-    const animatedSizes = new Map<string, Set<string>>();
+    const animatedLayouts = new Map<string, Set<string>>();
 
     for (const track of scene.timeline.propertyTracks)
     {
-        if (track.target.kind !== "node" || !/^layout\.sizeDelta\.[xy]$/.test(track.target.property))
+        if (track.target.kind !== "node" || !track.target.property.startsWith("layout."))
             continue;
 
-        const axes = animatedSizes.get(track.target.id) ?? new Set<string>();
+        const fields = animatedLayouts.get(track.target.id) ?? new Set<string>();
 
-        axes.add(track.target.property.slice(-1));
-        animatedSizes.set(track.target.id, axes);
+        fields.add(track.target.property.slice("layout.".length));
+        animatedLayouts.set(track.target.id, fields);
     }
 
     let hostSize = { ...scene.layout.referenceSize };
@@ -86,6 +87,7 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
 
         root.destroy({ children: true, texture: false, baseTexture: false });
         nodes.clear();
+        owners.clear();
         containers.clear();
         sizes.clear();
         layerImages.clear();
@@ -109,7 +111,7 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
 
         if (component.worldSprite)
         {
-            let owner = [...nodes.values()].find((node) => node.components.includes(component));
+            let owner = owners.get(component);
 
             while (owner)
             {
@@ -152,16 +154,25 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
         for (const node of nodes.values())
         {
             let layout = layouts?.[node.id] ?? node.layout;
-            const axes = animatedSizes.get(node.id);
+            const fields = animatedLayouts.get(node.id);
 
-            if (layouts?.[node.id] && axes && layout.kind === "rect" && node.layout.kind === "rect")
+            if (layouts?.[node.id] && fields && layout.kind === "rect" && node.layout.kind === "rect")
             {
+                const profile = layout;
+                const animated = node.layout;
+                const vector = (field: "scale" | "anchorMin" | "anchorMax" | "anchoredPosition" | "sizeDelta"): Vec2 => ({
+                    x: fields.has(`${field}.x`) ? animated[field].x : profile[field].x,
+                    y: fields.has(`${field}.y`) ? animated[field].y : profile[field].y
+                });
+
                 layout = {
-                    ...layout,
-                    sizeDelta: {
-                        x: axes.has("x") ? node.layout.sizeDelta.x : layout.sizeDelta.x,
-                        y: axes.has("y") ? node.layout.sizeDelta.y : layout.sizeDelta.y
-                    }
+                    ...profile,
+                    scale: vector("scale"),
+                    anchorMin: vector("anchorMin"),
+                    anchorMax: vector("anchorMax"),
+                    anchoredPosition: vector("anchoredPosition"),
+                    sizeDelta: vector("sizeDelta"),
+                    rotationDegrees: fields.has("rotationDegrees") ? animated.rotationDegrees : profile.rotationDegrees
                 };
             }
 
@@ -393,6 +404,8 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
 
             for (const component of node.components)
             {
+                owners.set(component, node);
+
                 const media = resources.items.get(component.mediaId);
                 if (!media || media.kind !== component.kind)
                     throw new Error(`Missing graph media: ${component.id}`);
@@ -411,7 +424,7 @@ export function createCutsceneGraph(scene: CutsceneScene, resources: SceneMedia)
                     if (dissolve?.mode === "directional" && noise?.kind !== "image")
                         throw new Error("Missing character dissolve noise texture.");
 
-                    const spine = new SceneSpine(media.data, {
+                    const spine: SceneSpine = new (sceneSpineClass(media.lib))(media.data, {
                         autoUpdate: false,
                         slotMeshFactory: () => component.uiAdditive
                             ? new UIAdditiveSlotMesh(media.rawTextures!)

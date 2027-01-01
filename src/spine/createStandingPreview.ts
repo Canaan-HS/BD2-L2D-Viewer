@@ -1,22 +1,19 @@
 import type { StandingScene } from "@/data/loadStandingScene";
 import type { ScreenshotOptions } from "@/scene/captureScreenshot";
 import type { AnimationSource } from "@/scene/createAnimationSource";
+import type { TextureAtlas } from "@esotericsoftware/spine-pixi-v7";
 
 import { readAsset } from "@/data/readAsset";
 import { resolveRectLayout } from "./resolveRectLayout";
-import { SceneSlotMesh } from "./SceneSlotMesh";
 import { captureScreenshot } from "@/scene/captureScreenshot";
 import { createStandingAnimationSource } from "@/scene/createStandingAnimationSource";
-import { LayeredSpine } from "./LayeredSpine";
 import { createSceneLayers, type SceneLayers } from "@/scene/createSceneLayers";
-import { parseSpineSkeleton } from "./parseSpineSkeleton";
 import { bindCanvasGestures } from "@/scene/bindCanvasGestures";
 import { clampCanvasZoom } from "@/scene/clampCanvasZoom";
 import { seekStandingAnimation } from "./seekStandingAnimation";
-import { createStandingPreview41 } from "./createStandingPreview41";
-import { getSpineVersion } from "./readSpineVersion";
+import { loadSpineRuntime, parseSkeleton } from "./loadSpineRuntime";
 import { ALPHA_MODES, Application, BaseTexture, Container, extensions, type FederatedPointerEvent } from "pixi.js";
-import { DarkTintRenderer, SpineTexture, TextureAtlas } from "@esotericsoftware/spine-pixi-v7";
+import { DarkTintRenderer } from "@esotericsoftware/spine-pixi-v7";
 
 extensions.add(DarkTintRenderer);
 
@@ -48,9 +45,6 @@ export async function createStandingPreview(
     onZoomChange?: (value: number) => void,
     onChange?: (value: StandingPlaybackSnapshot) => void
 ): Promise<StandingPlayer> {
-    if (getSpineVersion(scene.media.version) === "4.1")
-        return createStandingPreview41(host, scene, signal, onInteract, onZoomChange, onChange);
-
     const controller = new AbortController();
     const textures: BaseTexture[] = [];
     let atlas: TextureAtlas | undefined;
@@ -82,11 +76,7 @@ export async function createStandingPreview(
 
         layers?.dispose();
 
-        app?.destroy(true, {
-            children: true,
-            texture: false,
-            baseTexture: false
-        });
+        app?.destroy(true, { children: true, texture: false, baseTexture: false });
         app = undefined;
 
         atlas?.dispose();
@@ -105,29 +95,21 @@ export async function createStandingPreview(
         signal.throwIfAborted();
 
         const { media, component } = scene;
-        const [binary, atlasBytes] = await Promise.all([
+        const [{ lib, createSpine }, binary, atlasBytes] = await Promise.all([
+            loadSpineRuntime(media.version),
             readAsset(media.skeleton, controller.signal),
             readAsset(media.atlas, controller.signal)
         ]);
 
         controller.signal.throwIfAborted();
-        atlas = new TextureAtlas(new TextDecoder().decode(atlasBytes));
+        atlas = new lib.TextureAtlas(new TextDecoder().decode(atlasBytes));
 
-        const pageNames = new Set(atlas.pages.map((page) => page.name));
-        if (pageNames.size !== atlas.pages.length ||
-            pageNames.size !== Object.keys(media.pages).length)
-            throw new Error("Atlas pages do not match scene media.");
+        await Promise.all(atlas.pages.map(async (page) => {
+            const file = media.pages[page.name];
+            if (!file)
+                throw new Error(`Missing atlas image: ${page.name}`);
 
-        for (const page of atlas.pages)
-        {
-            if (!Object.prototype.hasOwnProperty.call(media.pages, page.name))
-                throw new Error(`Atlas page not declared: ${page.name}`);
-
-            const bytes = await readAsset(media.pages[page.name], controller.signal);
-            const blob = new Blob([bytes]);
-            controller.signal.throwIfAborted();
-
-            const objectUrl = URL.createObjectURL(blob);
+            const objectUrl = URL.createObjectURL(new Blob([await readAsset(file, controller.signal)]));
             const image = new Image();
             image.src = objectUrl;
 
@@ -142,35 +124,39 @@ export async function createStandingPreview(
 
             controller.signal.throwIfAborted();
 
-            if (!Number.isSafeInteger(page.width) || page.width <= 0 ||
-                !Number.isSafeInteger(page.height) || page.height <= 0)
-                throw new Error(`Invalid atlas page dimensions: ${page.name}`);
-
-            if (image.naturalWidth <= 0 || image.naturalHeight <= 0)
-                throw new Error(`Invalid texture dimensions: ${page.name}`);
-
             const texture = new BaseTexture(image, {
                 alphaMode: page.pma ? ALPHA_MODES.PMA : ALPHA_MODES.UNPACK
             });
 
             textures.push(texture);
 
-            const spineTexture = SpineTexture.from(texture);
-            const uvSize = new Image(page.width, page.height);
+            const spineTexture = lib.SpineTexture.from(texture);
+            const uvSize = new Image(page.width || image.naturalWidth, page.height || image.naturalHeight);
 
             spineTexture.getImage = () => uvSize;
             page.setTexture(spineTexture);
+        }));
+
+        controller.signal.throwIfAborted();
+
+        const data = parseSkeleton(lib, binary, atlas, media.format, media.parseScale);
+
+        const framingAnimation = data.findAnimation("idle") ?? data.animations[0];
+
+        if (scene.fit)
+        {
+            const initial = scene.fit === "first" ? data.animations[0] : framingAnimation;
+
+            component.skin ||= (data.defaultSkin ?? data.skins[0])?.name ?? "";
+            component.initialAnimation = initial?.name ?? "";
+            component.startupSequence = initial ? [{ animation: initial.name, loop: true }] : [];
         }
 
-        const data = parseSpineSkeleton(binary, atlas, media.format, media.parseScale);
-        if (data.version !== media.version)
-            throw new Error(`Spine version mismatch: ${data.version}`);
-
         const animationName = (name: string) => scene.animationMap?.[name] ?? name;
-        const startupSequence = component.startupSequence ?? [{
+        const startupSequence = (component.startupSequence ?? [{
             animation: component.initialAnimation,
             loop: component.initialLoop
-        }];
+        }]).filter((entry) => entry.animation);
 
         for (const entry of startupSequence)
         {
@@ -178,7 +164,7 @@ export async function createStandingPreview(
                 throw new Error(`Animation not found: ${entry.animation}`);
         }
 
-        if (!data.findSkin(component.skin))
+        if (component.skin && !data.findSkin(component.skin))
             throw new Error(`Skin not found: ${component.skin}`);
 
         const application = new Application<HTMLCanvasElement>({
@@ -193,40 +179,130 @@ export async function createStandingPreview(
         app = application;
         host.appendChild(application.view);
 
-        const spine = new LayeredSpine(data, {
-            autoUpdate: false,
-            slotMeshFactory: () => new SceneSlotMesh()
-        });
-
-        const camera = new Container();
-        const canvasRoot = new Container();
-
-        application.stage.addChild(camera);
-        camera.addChild(canvasRoot);
-
         const view = { x: 0, y: 0, zoom: 1 };
 
-        function updateCamera(width = host.clientWidth, height = host.clientHeight, currentCamera = true, render = true) {
-            camera.pivot.set(width / 2, height / 2);
-            camera.position.set(
-                width / 2 + (currentCamera ? view.x * width / Math.max(1, host.clientWidth) : 0),
-                height / 2 + (currentCamera ? view.y * height / Math.max(1, host.clientHeight) : 0)
-            );
-            camera.scale.set(currentCamera ? view.zoom : 1);
+        function mount(stage: Container) {
+            const camera = new Container();
+            const root = new Container();
 
-            if (render)
-            {
-                application.render();
-                onZoomChange?.(view.zoom);
+            stage.addChild(camera);
+            camera.addChild(root);
+
+            let parent = root;
+            const containers = scene.nodes.map((node) => {
+                const container = new Container();
+                container.alpha = node.opacity;
+                container.visible = node.active;
+
+                parent.addChild(container);
+                parent = container;
+
+                return container;
+            });
+
+            const spine = createSpine(data);
+
+            parent.addChild(spine);
+            spine.scale.set(scene.referencePixelsPerUnit * component.renderScale);
+
+            if (component.skin)
+                spine.skeleton.setSkinByName(component.skin);
+
+            spine.skeleton.setSlotsToSetupPose();
+            spine.skeleton.scaleX = component.flipX ? -1 : 1;
+            spine.skeleton.scaleY = component.flipY ? -1 : 1;
+
+            const { r, g, b, a } = component.color;
+            spine.skeleton.color.set(r, g, b, a);
+            spine.visible = component.enabled;
+            spine.state.data.defaultMix = media.defaultMixSeconds;
+
+            for (const mix of media.mixes)
+                spine.state.data.setMix(mix.from, mix.to, mix.seconds);
+
+            function arrange(width: number, height: number, currentCamera: boolean) {
+                const orientation = width >= height ? "landscape" : "portrait";
+                const profile = scene.layoutProfiles.find((value) => value.orientation === orientation);
+                const referenceSize = profile?.referenceSize ?? scene.referenceSize;
+                const xRatio = width / referenceSize.x;
+                const yRatio = height / referenceSize.y;
+                const fit = scene.screenMatch === "expand"
+                    ? Math.min(xRatio, yRatio)
+                    : Math.max(xRatio, yRatio);
+
+                root.position.set(width / 2, height / 2);
+                root.scale.set(fit);
+
+                let parentSize = { x: width / fit, y: height / fit };
+                let parentPivot = { x: 0.5, y: 0.5 };
+
+                scene.nodes.forEach((node, index) => {
+                    const layout = profile?.nodeLayouts[node.id] ?? node.layout;
+                    const resolved = resolveRectLayout(layout, parentSize, parentPivot);
+                    const container = containers[index];
+
+                    container.position.set(resolved.position.x, -resolved.position.y);
+                    container.scale.set(layout.scale.x, layout.scale.y);
+                    container.rotation = -layout.rotationDegrees * Math.PI / 180;
+
+                    parentSize = resolved.size;
+                    parentPivot = layout.pivot;
+                });
+
+                camera.pivot.set(width / 2, height / 2);
+                camera.position.set(
+                    width / 2 + (currentCamera ? view.x * width / Math.max(1, host.clientWidth) : 0),
+                    height / 2 + (currentCamera ? view.y * height / Math.max(1, host.clientHeight) : 0)
+                );
+                camera.scale.set(currentCamera ? view.zoom : 1);
             }
+
+            return { spine, arrange };
+        }
+
+        const { spine, arrange } = mount(application.stage);
+
+        if (scene.fit)
+        {
+            if (framingAnimation)
+                spine.state.setAnimation(0, framingAnimation.name, true);
+
+            spine.state.apply(spine.skeleton);
+            spine.skeleton.updateWorldTransform(lib.Physics?.update);
+
+            const offset = new lib.Vector2();
+            const size = new lib.Vector2();
+            spine.skeleton.getBounds(offset, size, []);
+
+            let { x, y } = offset;
+            let { x: width, y: height } = size;
+
+            if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
+                ({ x, y, width, height } = { x: data.x, y: -data.y - data.height, width: data.width, height: data.height });
+            if (!(width > 0 && height > 0))
+                ({ x, y, width, height } = { x: 0, y: 0, width: 1000, height: 1000 });
+
+            const units = 900 / Math.max(width, height);
+            const layout = scene.nodes[0].layout;
+
+            layout.scale = { x: units, y: units };
+            layout.anchoredPosition = { x: -(x + width / 2) * units, y: (y + height / 2) * units };
+            delete scene.fit;
+        }
+
+        function render() {
+            application.render();
+            onZoomChange?.(view.zoom);
+        }
+
+        function updateCamera() {
+            arrange(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight), true);
+            render();
         }
 
         function zoomBy(factor: number) {
-            if (disposed)
+            if (disposed || !(factor > 0))
                 return;
-
-            if (!Number.isFinite(factor) || factor <= 0)
-                throw new Error("Invalid zoom factor.");
 
             view.zoom = clampCanvasZoom(view.zoom * factor);
             updateCamera();
@@ -239,34 +315,6 @@ export async function createStandingPreview(
             Object.assign(view, { x: 0, y: 0, zoom: 1 });
             updateCamera();
         }
-
-        let parent = canvasRoot;
-        const containers = scene.nodes.map((node) => {
-            const container = new Container();
-            container.alpha = node.opacity;
-            container.visible = node.active;
-
-            parent.addChild(container);
-            parent = container;
-
-            return container;
-        });
-
-        parent.addChild(spine);
-        spine.scale.set(scene.referencePixelsPerUnit * component.renderScale);
-
-        spine.skeleton.setSkinByName(component.skin);
-        spine.skeleton.setSlotsToSetupPose();
-        spine.skeleton.scaleX = component.flipX ? -1 : 1;
-        spine.skeleton.scaleY = component.flipY ? -1 : 1;
-
-        const { r, g, b, a } = component.color;
-        spine.skeleton.color.set(r, g, b, a);
-        spine.visible = component.enabled;
-        spine.state.data.defaultMix = media.defaultMixSeconds;
-
-        for (const mix of media.mixes)
-            spine.state.data.setMix(mix.from, mix.to, mix.seconds);
 
         function snapshot(): StandingPlaybackSnapshot {
             const entry = spine.state.getCurrent(0);
@@ -293,11 +341,9 @@ export async function createStandingPreview(
 
             spine.state.clearTracks();
             spine.skeleton.setToSetupPose();
-            spine.skeleton.physicsConstraints.forEach((constraint) => constraint.reset());
+            spine.skeleton.physicsConstraints?.forEach((constraint) => constraint.reset());
 
-            const sequence = name
-                ? [{ animation: name, loop: true }]
-                : startupSequence;
+            const sequence = name ? [{ animation: name, loop: true }] : startupSequence;
 
             sequence.forEach((entry, index) => {
                 if (index === 0)
@@ -375,38 +421,6 @@ export async function createStandingPreview(
             gesture = undefined;
         };
 
-        function layout(width: number, height: number, currentCamera: boolean) {
-            const orientation = width >= height ? "landscape" : "portrait";
-            const profile = scene.layoutProfiles.find((value) => value.orientation === orientation);
-            const referenceSize = profile?.referenceSize ?? scene.referenceSize;
-            const xRatio = width / referenceSize.x;
-            const yRatio = height / referenceSize.y;
-            const fit = scene.screenMatch === "expand"
-                ? Math.min(xRatio, yRatio)
-                : Math.max(xRatio, yRatio);
-
-            canvasRoot.position.set(width / 2, height / 2);
-            canvasRoot.scale.set(fit);
-
-            let parentSize = { x: width / fit, y: height / fit };
-            let parentPivot = { x: 0.5, y: 0.5 };
-
-            scene.nodes.forEach((node, index) => {
-                const layout = profile?.nodeLayouts[node.id] ?? node.layout;
-                const resolved = resolveRectLayout(layout, parentSize, parentPivot);
-                const container = containers[index];
-
-                container.position.set(resolved.position.x, -resolved.position.y);
-                container.scale.set(layout.scale.x, layout.scale.y);
-                container.rotation = -layout.rotationDegrees * Math.PI / 180;
-
-                parentSize = resolved.size;
-                parentPivot = layout.pivot;
-            });
-
-            updateCamera(width, height, currentCamera, false);
-        }
-
         function resize() {
             if (disposed)
                 return;
@@ -415,8 +429,8 @@ export async function createStandingPreview(
             const height = Math.max(1, host.clientHeight);
 
             application.renderer.resize(width, height);
-            layout(width, height, true);
-            application.render();
+            arrange(width, height, true);
+            render();
         }
 
         observer = new ResizeObserver(resize);
@@ -469,9 +483,6 @@ export async function createStandingPreview(
                 onVisibility?.();
             },
             setSpeed(value) {
-                if (!Number.isFinite(value) || value < 0.1 || value > 4)
-                    throw new Error("Invalid animation speed.");
-
                 speed = value;
             },
             zoomBy,
@@ -480,7 +491,7 @@ export async function createStandingPreview(
                 if (disposed)
                     throw new Error("Standing player has been disposed.");
 
-                return captureScreenshot(application, options, () => layout(options.width, options.height, options.currentCamera), resize);
+                return captureScreenshot(application, options, () => arrange(options.width, options.height, options.currentCamera), resize);
             },
             async createExport(options, selection) {
                 if (disposed)
@@ -489,6 +500,7 @@ export async function createStandingPreview(
                 return createStandingAnimationSource(
                     scene,
                     data,
+                    lib,
                     selectedAnimation,
                     options,
                     {

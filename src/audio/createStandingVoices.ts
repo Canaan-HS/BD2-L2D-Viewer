@@ -1,4 +1,4 @@
-import type { StandingVoiceLine } from "@/data/loadStandingPreviewIndex";
+import type { StandingVoiceLine } from "@/data/loadCatalog";
 
 import { readAsset } from "@/data/readAsset";
 import { createVolumeControl } from "./createVolumeControl";

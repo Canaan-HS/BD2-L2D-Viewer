@@ -1,42 +1,39 @@
 import { Spine, type Slot, type ISlotMesh } from "@esotericsoftware/spine-pixi-v7";
 import { Mesh } from "pixi.js";
 
-export class LayeredSpine extends Spine {
-    readonly hiddenSlots = new Set<string>();
-    private readonly layerMeshes = new Map<string, ISlotMesh>();
+export function withLayers(Base: typeof Spine) {
+    return class extends Base {
+        readonly hiddenSlots = new Set<string>();
+        readonly layerMeshes = new Map<string, Mesh>();
+        hidingSlots = false;
 
-    protected override getMeshForSlot(slot: Slot): ISlotMesh {
-        const mesh = super.getMeshForSlot(slot);
-        this.layerMeshes.set(slot.data.name, mesh);
-
-        return mesh;
-    }
-
-    getLayerMeshes(): Map<string, Mesh> {
-        const meshes = new Map<string, Mesh>();
-
-        for (const [name, mesh] of this.layerMeshes)
-        {
+        override getMeshForSlot(slot: Slot): ISlotMesh {
+            const mesh = super.getMeshForSlot(slot);
             if (mesh instanceof Mesh)
-                meshes.set(name, mesh);
+                this.layerMeshes.set(slot.data.name, mesh);
+
+            return mesh;
         }
 
-        return meshes;
-    }
+        override updateTransform(): void {
+            if (this.hidingSlots)
+            {
+                for (const mesh of this.layerMeshes.values())
+                    mesh.renderable = true;
+            }
 
-    override updateTransform(): void {
-        for (const mesh of this.layerMeshes.values())
-            mesh.renderable = true;
+            super.updateTransform();
+            this.hidingSlots = this.hiddenSlots.size > 0;
 
-        super.updateTransform();
-
-        for (const [name, mesh] of this.layerMeshes)
-            mesh.renderable = !this.hiddenSlots.has(name);
-    }
-
-    override destroy(...args: Parameters<Spine["destroy"]>): void {
-        this.layerMeshes.clear();
-        this.hiddenSlots.clear();
-        super.destroy(...args);
-    }
+            for (const name of this.hiddenSlots)
+            {
+                const mesh = this.layerMeshes.get(name);
+                if (mesh)
+                    mesh.renderable = false;
+            }
+        }
+    };
 }
+
+export const LayeredSpine = withLayers(Spine);
+export type LayeredSpine = InstanceType<typeof LayeredSpine>;

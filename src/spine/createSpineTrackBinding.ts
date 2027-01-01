@@ -1,10 +1,11 @@
 import type { SpineClip, SpineTrack } from "@/types/scene";
 
-import { Physics, type Spine, type TrackEntry } from "@esotericsoftware/spine-pixi-v7";
+import type { TrackEntry } from "@esotericsoftware/spine-pixi-v7";
+import type { SceneSpine } from "./SceneSpine";
 
 export interface SpineTrackBinding {
     readonly boundaries: readonly number[];
-    readonly spine: Spine;
+    readonly spine: SceneSpine;
     readonly holdsPose: boolean;
     evaluate(timeSeconds: number): void;
     pause(): void;
@@ -12,7 +13,7 @@ export interface SpineTrackBinding {
     dispose(): void;
 }
 
-export function createSpineTrackBinding(spine: Spine, track: SpineTrack): SpineTrackBinding {
+export function createSpineTrackBinding(spine: SceneSpine, track: SpineTrack): SpineTrackBinding {
     const state = spine.state;
     const index = track.trackIndex;
     let active: SpineClip | undefined;
@@ -110,9 +111,7 @@ export function createSpineTrackBinding(spine: Spine, track: SpineTrack): SpineT
         entry.timeScale = clip.speed;
         entry.alpha = clip.alpha;
         entry.holdPrevious = clip.holdPrevious;
-        entry.mixAttachmentThreshold = clip.thresholds.attachment;
-        entry.eventThreshold = clip.thresholds.event;
-        entry.mixDrawOrderThreshold = clip.thresholds.drawOrder;
+        spine.setThresholds(entry, clip.thresholds.attachment, clip.thresholds.event, clip.thresholds.drawOrder);
 
         if (clip.mix.mode === "explicit")
             entry.mixDuration = clip.mix.seconds;
@@ -121,8 +120,7 @@ export function createSpineTrackBinding(spine: Spine, track: SpineTrack): SpineT
         lastStarted = clip;
 
         spine.update(0);
-        state.apply(spine.skeleton);
-        spine.skeleton.updateWorldTransform(Physics.update);
+        spine.applyPose();
     }
 
     state.addListener(listener);

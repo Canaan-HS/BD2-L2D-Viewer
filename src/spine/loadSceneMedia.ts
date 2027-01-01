@@ -1,17 +1,17 @@
 import type { ImageMedia, MediaFile, SpineMedia } from "@/types/media";
-import type { SkeletonData } from "@esotericsoftware/spine-pixi-v7";
+import type { SkeletonData, SpineTexture, TextureAtlas } from "@esotericsoftware/spine-pixi-v7";
 
 import { readAsset } from "@/data/readAsset";
-import { parseSpineSkeleton } from "./parseSpineSkeleton";
+import { loadSpineRuntime, parseSkeleton, type SpineLibrary } from "./loadSpineRuntime";
 import { createTaskQueue } from "@/utils/createTaskQueue";
 import { ALPHA_MODES, MIPMAP_MODES, WRAP_MODES, BaseTexture, Texture } from "pixi.js";
-import { SpineTexture, TextureAtlas } from "@esotericsoftware/spine-pixi-v7";
 
 export type LoadedMedia =
     | { kind: "image"; texture: Texture }
     | {
         kind: "spine";
         data: SkeletonData;
+        lib: SpineLibrary;
         multiplyTextures?: ReadonlyMap<SpineTexture, SpineTexture>;
         rawTextures?: ReadonlyMap<SpineTexture, SpineTexture>;
     };
@@ -85,9 +85,6 @@ export async function loadSceneMedia(
                 await Promise.race([image.decode(), aborted]);
                 controller.signal.throwIfAborted();
 
-                if (image.naturalWidth <= 0 || image.naturalHeight <= 0)
-                    throw new Error(`Invalid image dimensions: ${file.url}`);
-
                 return image;
             }
             finally
@@ -113,28 +110,23 @@ export async function loadSceneMedia(
             readAsset(media.atlas, controller.signal)
         ]);
 
+        const { lib } = await loadSpineRuntime(media.version);
         controller.signal.throwIfAborted();
 
-        const atlas = new TextureAtlas(new TextDecoder().decode(atlasBytes));
+        const atlas = new lib.TextureAtlas(new TextDecoder().decode(atlasBytes));
         atlases.add(atlas);
 
         const multiplyTextures = (media.multiplyBlend === "spine-ui" || media.multiplyBlend === "mobile" || raw)
             ? new Map<SpineTexture, SpineTexture>()
             : undefined;
 
-        const names = new Set(atlas.pages.map((page) => page.name));
-        if (names.size === 0 || names.size !== atlas.pages.length || names.size !== Object.keys(media.pages).length)
-            throw new Error("Atlas pages do not match scene media.");
-
         await Promise.all(atlas.pages.map(async (page) => {
-            if (!Object.prototype.hasOwnProperty.call(media.pages, page.name))
-                throw new Error(`Atlas page not declared: ${page.name}`);
-            if (!Number.isSafeInteger(page.width) || page.width <= 0 || !Number.isSafeInteger(page.height) || page.height <= 0)
-                throw new Error(`Invalid atlas dimensions: ${page.name}`);
+            if (!media.pages[page.name])
+                throw new Error(`Missing atlas image: ${page.name}`);
 
             const image = await decode(media.pages[page.name]);
             const texture = base(image, page.pma ? ALPHA_MODES.PMA : ALPHA_MODES.UNPACK);
-            const spineTexture = SpineTexture.from(texture);
+            const spineTexture = lib.SpineTexture.from(texture);
             const logicalImage = new Image(page.width, page.height);
 
             spineTexture.getImage = () => logicalImage;
@@ -142,7 +134,7 @@ export async function loadSceneMedia(
 
             if (multiplyTextures)
             {
-                const raw = SpineTexture.from(base(image, ALPHA_MODES.NPM));
+                const raw = lib.SpineTexture.from(base(image, ALPHA_MODES.NPM));
                 images.add(raw.texture);
 
                 raw.getImage = () => logicalImage;
@@ -153,19 +145,12 @@ export async function loadSceneMedia(
             }
         }));
 
-        const data = parseSpineSkeleton(binary, atlas, media.format, media.parseScale);
-        if (data.version !== media.version || !/^4\.2\.\d+$/.test(data.version))
-            throw new Error(`Spine version mismatch: ${data.version}`);
-
-        for (const mix of media.mixes)
-        {
-            if (!data.findAnimation(mix.from) || !data.findAnimation(mix.to))
-                throw new Error(`Animation mix not found: ${mix.from} -> ${mix.to}`);
-        }
+        const data = parseSkeleton(lib, binary, atlas, media.format, media.parseScale);
 
         return {
             kind: "spine",
             data,
+            lib,
             ...(multiplyTextures ? { multiplyTextures } : {}),
             ...(raw ? { rawTextures: multiplyTextures } : {})
         };
@@ -190,9 +175,6 @@ export async function loadSceneMedia(
             else
             {
                 const image = await decode(entry.file);
-                if (image.naturalWidth !== entry.width || image.naturalHeight !== entry.height)
-                    throw new Error(`Image dimensions do not match scene media: ${entry.file.url}`);
-
                 const texture = new Texture(base(image, entry.premultiplyAlpha === "shader" ? ALPHA_MODES.NPM : ALPHA_MODES.UNPACK));
 
                 if (entry.wrapMode === "repeat")
