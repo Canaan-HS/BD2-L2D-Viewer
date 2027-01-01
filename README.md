@@ -35,74 +35,111 @@ SOFTWARE.
 
 ## Fork Additions
 
-This fork adds the following features on top of the original project.
+This fork adds the following features to the original project.
 
 ### External Models
 
-You can load your own Spine models without touching the source code. Create an
-`external-models.yaml` file at the project root and list the folders to scan:
+Load custom Spine models without modifying the source code.
+
+**Local development only:** External models are loaded from local folders when running `pnpm dev`. They are not available in production builds.
+
+#### 1. Configuration
+
+Create `external-models.yaml` in the project root to specify folders to scan. Subdirectories are scanned recursively.
 
 ```yaml
+mode: separate # Default mode (optional)
 paths:
-  - C:/path/to/your/models
+  - D:\Mods\BrownDust2 # Uses the default mode
+  - path: D:\Mods\Replace
+    mode: replace
 ```
 
-While running `pnpm dev`, the dev server scans those folders for Spine models —
-a `.atlas` file together with a `.skel` or `.json` skeleton and its texture
-images — and lists them in the character sidebar under the existing
-**Imported models (IM)** category.
+Use paths directly without escaping backslashes or surrounding them with quotes.
 
-- The folder name is used as the display name. A folder with several atlases
-  produces one entry per atlas (`Name`, `Name_2`, ...).
-- If an external model's name matches an in-game character, it inherits that
-  character's icon, voice lines, and matched custom background. Matching is
-  fuzzy, so minor naming differences are tolerated.
-- Backgrounds are picked up automatically: any image with `back` in its
-  filename, or images inside a `textures/` subfolder.
-- External models are served by the local dev server, so they only appear while
-  `pnpm dev` is running. The model is loaded on demand when you select it.
+Refresh the page to rescan the folders.
+
+#### 2. Folder Structure
+
+```text
+BrownDust2/
+└─ MyModel/                  # Folder name becomes the display name
+   ├─ char000101.atlas
+   ├─ char000101.skel        # Or .json
+   ├─ char000101.png         # All images referenced by the atlas
+   ├─ back.png               # Optional: images containing "back" in the filename
+   └─ textures/              # Optional: unused images are also treated as backgrounds
+```
+
+- Supports Spine **4.1 and 4.2**.
+- Each atlas becomes a separate entry (`MyModel`, `MyModel_2`, etc.).
+- Atlas and skeleton files are matched by filename.
+
+#### 3. Modes
+
+| Mode                 | Behavior                                                                                                                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `separate` (default) | Lists models as independent **IM** entries with standalone animation playback and automatic framing. Adds FG / U tags when matching game assets.                                                              |
+| `replace`            | Replaces matching game models while preserving their original scene, camera, and background. Adds an IM tag and allows switching back to the original model. Unmatched models remain available as IM entries. |
+
+Use `replace` to view full scenes, including Ultimate Skills and Destiny Guests. `separate` only displays the skeleton itself.
+
+#### 4. Model Matching
+
+Models appear immediately while matching runs in the background.
+
+1. Match the skeleton filename (case-insensitive, without extension) against the server's model index.
+2. If no filename match is found, compare file content hashes.
+3. In `replace` mode, verify that the model contains the animations, skins, and bones required by the game scene. Incompatible models are not replaced. Details are logged to the browser console with the `[external-models]` prefix.
+
+Models remain playable if the data server is unavailable, but matching tags and replacement will not work.
+
+Folder names are also matched against character names to reuse their portraits and voice lines when possible.
+
+#### Manual Import
+
+Use **Import Spine** in the top-right corner to load files directly. Supports Spine 4.1 and 4.2.
+
+If matching game assets are detected, you can enable **Apply Game Settings**.
+
+Imported models must be re-imported after refreshing the page.
+
+### Interface
+
+- UI translations are stored in `src/locales/*.json`. Add a JSON file to support another language.
+- **Settings → Appearance** controls text size and spacing.
+- Resize side panels by dragging their edges. Toggle visibility with `[` and `]`.
+- **Added** sorting displays imported models first (newest or oldest), followed by game models sorted by release date.
 
 ### Custom Background
 
-- **BG Image** opens an upload dialog for a custom background image.
-- **Edit background** (image button on the viewer toolbar) lets you drag the
-  background and resize it with the 8 handles.
-- **Clear BG** / **Reset background** removes the custom background and returns
-  to the solid **BG Color**.
-- When a selected character or external model has a matched background, it is
-  applied automatically until you upload your own.
-- Non-transparent screenshots and video/PNG-sequence exports include the
-  background image. Transparent exports keep the background transparent.
+- The viewer toolbar's background button lets you change the color, select or remove an image, and toggle scene background layers.
+- **Edit Background** lets you drag and resize images using eight handles.
+- External model backgrounds are applied automatically until a custom background is selected.
+- Screenshots and video/PNG sequence exports include the background image when transparency is disabled. Transparent exports preserve transparency.
 
 ### A-B Loop
 
-Set **A** and **B** at the current playhead to loop a specific section of an
-animation. The active range is highlighted on the timeline. It works with both
-regular animations and cutscene sequences, and exports (video and image
-sequence) respect the A-B range. The loop clears automatically when switching
-character or category, or when seeking outside the range.
+Set **A** and **B** at the current playhead to loop a specific animation segment.
+
+- The selected range is highlighted on the timeline.
+- Supports regular animations and cutscene sequences.
+- Video and image sequence exports respect the selected range.
+- Automatically clears when switching characters or categories, or seeking outside the range.
 
 ### Layer Preview
 
-Enable **Select layers** in the viewer toolbar. Hovering over a layer in the
-sidebar highlights the matching region on the model in real time, and clicking
-locks the selection in place.
+Open the **Layers** tab in the left panel.
+
+Hover over a layer to highlight its corresponding model region in real time. Click to lock the selection.
 
 ### Voice Lines
 
-Pausing the player pauses the character's voice line too, and resuming continues
-from the same position instead of restarting it.
-
-### Video Export in Firefox
-
-Video export falls back to `MediaRecorder` in browsers without WebCodecs
-support, so it works in Firefox as well. WebM has no alpha channel, so a
-transparent export is not available on that path.
+Pausing playback also pauses the character's voice line. Resuming continues from the paused position instead of restarting it.
 
 ### Other Improvements
 
-- The animation list can be focused and navigated with the up/down arrow keys
-  (the current entry scrolls into view).
-- A button resets the animation speed back to `1.00x`.
-- Double-click a character name to copy it. Long names wrap instead of being cut
-  off.
+- Navigate the animation list using the up/down arrow keys. The active entry scrolls into view automatically.
+- Added a button to reset animation speed to `1.00x`.
+- Double-click a character name to copy it.
+- Long character names wrap instead of being truncated.
