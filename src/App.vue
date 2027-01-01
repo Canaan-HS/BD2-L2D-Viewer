@@ -53,6 +53,8 @@ const { standingEntry, cinematicEntry, localScene, mediaOverrides } = storeToRef
 const host = ref<HTMLDivElement | null>(null);
 const frame = ref<HTMLDivElement | null>(null);
 const stageView = ref<HTMLDivElement | null>(null);
+const playbackBar = ref<HTMLDivElement | null>(null);
+const playbackHeight = ref(0);
 const colorInput = ref<HTMLInputElement | null>(null);
 const imageInput = ref<HTMLInputElement | null>(null);
 const showControlsButton = ref<HTMLButtonElement | null>(null);
@@ -348,16 +350,17 @@ function zoomWithWheel(event: WheelEvent) {
 let idleTimer = 0;
 
 // Stage buttons, playback bar, and the fullscreen cursor fade after a moment without input.
-// Blur any focused control inside the stage so focus never keeps one overlay visible while others hide.
 function wake() {
     idle.value = false;
     window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(() => {
-        const active = document.activeElement as HTMLElement | null;
-        if (active && frame.value?.contains(active))
-            active.blur();
-        idle.value = true;
-    }, 2000);
+    idleTimer = window.setTimeout(() => { idle.value = true; }, 2000);
+}
+
+// Mouse clicks should not leave keyboard focus on a stage control, so Space still toggles playback.
+function blurPointerFocus(event: MouseEvent) {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && frame.value?.contains(active) && event.detail > 0 && !active.matches(":focus-visible"))
+        active.blur();
 }
 
 function togglePanel(side: "left" | "right") {
@@ -416,7 +419,7 @@ function onKeyDown(event: KeyboardEvent) {
 
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]") ||
         target.closest?.("input, select, textarea, [contenteditable=true]") ||
-        event.code === "Space" && target.closest?.("button, a, summary"))
+        event.code === "Space" && target.closest?.("button, a, summary") && target.matches?.(":focus-visible"))
         return;
 
     if (event.code === "Space" && ready.value)
@@ -509,10 +512,7 @@ watch([fullscreen, playing, ready], ([active, isPlaying, isReady]) => {
 
 watch(fullscreen, (active) => {
     if (active)
-    {
-        (document.activeElement as HTMLElement | null)?.blur();
         wake();
-    }
 });
 
 watch(playing, (value) => {
@@ -529,9 +529,20 @@ watch([ready, fullscreen, controlsHidden, () => viewer.selectedId, () => viewer.
     animationPickerOpen.value = false;
 });
 
+let playbackResizeObserver: ResizeObserver | undefined;
+
 onMounted(() => {
     narrowQuery.addEventListener("change", onNarrowChange);
     window.addEventListener("keydown", onKeyDown);
+
+    if (playbackBar.value && typeof ResizeObserver !== "undefined")
+    {
+        playbackResizeObserver = new ResizeObserver(() => {
+            playbackHeight.value = playbackBar.value?.getBoundingClientRect().height ?? 0;
+        });
+        playbackResizeObserver.observe(playbackBar.value);
+    }
+
     wake();
     void catalog.load();
 });
@@ -539,6 +550,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
     narrowQuery.removeEventListener("change", onNarrowChange);
     window.removeEventListener("keydown", onKeyDown);
+    playbackResizeObserver?.disconnect();
     window.clearTimeout(idleTimer);
     catalog.dispose();
 });
@@ -594,11 +606,13 @@ onBeforeUnmount(() => {
                 ref="frame"
                 class="frame"
                 :class="{ 'fullscreen-view': fullscreen, idle: idleActive, 'cursor-hidden': fullscreen && idleActive }"
+                :style="{ '--playback-height': `${playbackHeight}px` }"
                 :data-fullscreen="fullscreen"
                 @pointermove="wake"
                 @pointerdown="wake"
                 @focusin="wake"
                 @keydown="wake"
+                @click="blurPointerFocus"
             >
                 <div
                     ref="stageView"
@@ -696,7 +710,9 @@ onBeforeUnmount(() => {
                     />
                 </div>
 
-                <PlaybackBar v-show="!controlsHidden" :playback="playback" :label="animationLabel" @choose="animationPickerOpen = true" />
+                <div ref="playbackBar" v-show="!controlsHidden" class="playback-bar-wrap">
+                    <PlaybackBar :playback="playback" :label="animationLabel" @choose="animationPickerOpen = true" />
+                </div>
                 <AnimationPicker
                     v-if="animationPickerOpen"
                     :options="animationOptions"
@@ -856,16 +872,12 @@ onBeforeUnmount(() => {
 }
 
 .frame {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    position: relative;
+    display: flex;
+    flex-direction: column;
     width: 100%;
     height: 100%;
     background: var(--bg);
-    transition: grid-template-rows 0.25s;
-}
-
-.frame.idle {
-    grid-template-rows: minmax(0, 1fr) 0fr;
 }
 
 .frame.fullscreen-view {
@@ -940,20 +952,22 @@ onBeforeUnmount(() => {
     transition: opacity 0.25s;
 }
 
-.frame .playback-bar {
-    min-height: 0;
-    overflow: hidden;
-    transition: opacity 0.25s, padding 0.25s, border-width 0.25s;
+.playback-bar-wrap {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    transition: opacity 0.25s;
 }
 
-.frame.idle .overlay {
+.frame.idle .overlay,
+.frame.idle .playback-bar-wrap {
     opacity: 0;
 }
 
-.frame.idle .playback-bar {
-    opacity: 0;
-    padding-block: 0;
-    border-top-width: 0;
+.frame.idle .playback-bar-wrap {
+    pointer-events: none;
 }
 
 .frame.cursor-hidden,
@@ -972,7 +986,7 @@ onBeforeUnmount(() => {
 
 .zoom {
     right: 0.5rem;
-    bottom: 0.5rem;
+    bottom: calc(var(--playback-height, 3.5rem) + 0.5rem);
     align-items: center;
 }
 
@@ -995,7 +1009,7 @@ onBeforeUnmount(() => {
     position: absolute;
     z-index: 30;
     left: 50%;
-    bottom: 4.25rem;
+    bottom: calc(var(--playback-height, 3.5rem) + 0.75rem);
     translate: -50% 0;
     display: flex;
     align-items: center;

@@ -250,7 +250,7 @@ onBeforeUnmount(clearScrubbing);
     gap: var(--gap) var(--pad);
     padding: var(--gap) var(--pad) max(var(--gap), env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
-    background: var(--surface);
+    background: rgb(24 26 32 / 60%);
 }
 
 .play {
