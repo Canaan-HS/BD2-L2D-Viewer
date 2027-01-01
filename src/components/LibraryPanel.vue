@@ -111,13 +111,13 @@ watch(
         <input v-model="searches[section]" class="field" type="search" :placeholder="t('library.search')" :aria-label="t('library.search')">
 
         <div class="chips">
-            <button type="button" class="chip" :title="t('library.favorites')" :aria-label="t('library.favorites')" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">♥</button>
+            <button type="button" class="chip" data-tag="favorite" :title="t('library.favorites')" :aria-label="t('library.favorites')" :aria-pressed="favoritesOnly" @click="favoritesOnly = !favoritesOnly">♥</button>
             <template v-if="section === 'characters'">
-                <button type="button" class="chip" :title="t('tag.pc')" :aria-pressed="kind === 'character'" @click="toggleKind('character')">PC</button>
-                <button type="button" class="chip" :title="t('tag.fg')" :aria-pressed="fatedOnly" @click="fatedOnly = !fatedOnly">FG</button>
-                <button type="button" class="chip" :title="t('tag.u')" :aria-pressed="ultimateOnly" @click="ultimateOnly = !ultimateOnly">U</button>
-                <button type="button" class="chip" :title="t('tag.npc')" :aria-pressed="kind === 'npc'" @click="toggleKind('npc')">NPC</button>
-                <button type="button" class="chip" :title="t('tag.im')" :aria-pressed="kind === 'custom'" @click="toggleKind('custom')">IM</button>
+                <button type="button" class="chip" data-tag="pc" :title="t('tag.pc')" :aria-pressed="kind === 'character'" @click="toggleKind('character')">PC</button>
+                <button type="button" class="chip" data-tag="fg" :title="t('tag.fg')" :aria-pressed="fatedOnly" @click="fatedOnly = !fatedOnly">FG</button>
+                <button type="button" class="chip" data-tag="u" :title="t('tag.u')" :aria-pressed="ultimateOnly" @click="ultimateOnly = !ultimateOnly">U</button>
+                <button type="button" class="chip" data-tag="npc" :title="t('tag.npc')" :aria-pressed="kind === 'npc'" @click="toggleKind('npc')">NPC</button>
+                <button type="button" class="chip" data-tag="im" :title="t('tag.im')" :aria-pressed="kind === 'custom'" @click="toggleKind('custom')">IM</button>
             </template>
         </div>
 
@@ -214,6 +214,66 @@ watch(
 .chips .chip {
     min-width: 0;
     padding: 0;
+}
+
+.chip[data-tag="favorite"] {
+    color: #ee7fa8;
+}
+
+.chip[data-tag="pc"] {
+    color: #6fd8ae;
+}
+
+.chip[data-tag="fg"] {
+    color: #93c0fa;
+}
+
+.chip[data-tag="u"] {
+    color: #cfa6fc;
+}
+
+.chip[data-tag="npc"] {
+    color: #ecc565;
+}
+
+.chip[data-tag="im"] {
+    color: #b6c2d4;
+}
+
+.chip[data-tag="favorite"][aria-pressed="true"] {
+    border-color: #f472b6;
+    background: rgb(238 127 168 / 18%);
+    color: #ee7fa8;
+}
+
+.chip[data-tag="pc"][aria-pressed="true"] {
+    border-color: #34d399;
+    background: rgb(52 211 153 / 16%);
+    color: #6fd8ae;
+}
+
+.chip[data-tag="fg"][aria-pressed="true"] {
+    border-color: #60a5fa;
+    background: rgb(96 165 250 / 18%);
+    color: #93c0fa;
+}
+
+.chip[data-tag="u"][aria-pressed="true"] {
+    border-color: #c084fc;
+    background: rgb(192 132 252 / 18%);
+    color: #cfa6fc;
+}
+
+.chip[data-tag="npc"][aria-pressed="true"] {
+    border-color: #fbbf24;
+    background: rgb(251 191 36 / 16%);
+    color: #ecc565;
+}
+
+.chip[data-tag="im"][aria-pressed="true"] {
+    border-color: #94a3b8;
+    background: rgb(148 163 184 / 18%);
+    color: #b6c2d4;
 }
 
 .toolbar {
