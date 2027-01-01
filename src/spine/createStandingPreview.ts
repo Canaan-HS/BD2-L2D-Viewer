@@ -13,6 +13,8 @@ import { parseSpineSkeleton } from "./parseSpineSkeleton";
 import { bindCanvasGestures } from "@/scene/bindCanvasGestures";
 import { clampCanvasZoom } from "@/scene/clampCanvasZoom";
 import { seekStandingAnimation } from "./seekStandingAnimation";
+import { createStandingPreview41 } from "./createStandingPreview41";
+import { getSpineVersion } from "./readSpineVersion";
 import { ALPHA_MODES, Application, BaseTexture, Container, extensions, type FederatedPointerEvent } from "pixi.js";
 import { DarkTintRenderer, SpineTexture, TextureAtlas } from "@esotericsoftware/spine-pixi-v7";
 
@@ -46,6 +48,9 @@ export async function createStandingPreview(
     onZoomChange?: (value: number) => void,
     onChange?: (value: StandingPlaybackSnapshot) => void
 ): Promise<StandingPlayer> {
+    if (getSpineVersion(scene.media.version) === "4.1")
+        return createStandingPreview41(host, scene, signal, onInteract, onZoomChange, onChange);
+
     const controller = new AbortController();
     const textures: BaseTexture[] = [];
     let atlas: TextureAtlas | undefined;
@@ -57,6 +62,7 @@ export async function createStandingPreview(
     let playing = true;
     let speed = 1;
     let selectedAnimation = "";
+    let startupPending = false;
     let layers: SceneLayers | undefined;
     let seekTime: number | undefined;
 
@@ -282,6 +288,7 @@ export async function createStandingPreview(
                 throw new Error(`Animation not found: ${name}`);
 
             selectedAnimation = name;
+            startupPending = !name && startupSequence.length > 1;
             seekTime = undefined;
 
             spine.state.clearTracks();
@@ -330,17 +337,20 @@ export async function createStandingPreview(
             const idleName = animationName("idle");
             const motionName = animationName("motion");
             const motion = data.findAnimation(motionName);
+            const idleReady = current?.animation?.name === idleName && !current.next;
+            const startupMotion = startupPending && Boolean(current?.next);
 
             if (
                 layers!.state.picking || !playing || !click || click.id !== event.pointerId ||
                 Math.hypot(event.clientX - click.x, event.clientY - click.y) > 8 ||
-                current?.animation?.name !== idleName || current.next || !motion ||
+                !(idleReady || startupMotion) || !motion ||
                 !data.findAnimation(idleName) || onInteract?.() === false
             )
             {
                 return;
             }
 
+            startupPending = false;
             spine.state.setAnimation(0, motionName, false);
             spine.state.addAnimation(0, idleName, true, motion.duration);
 
@@ -415,6 +425,8 @@ export async function createStandingPreview(
 
         application.ticker.add(() => {
             spine.update(Math.min(application.ticker.deltaMS / 1000, 0.05) * speed);
+            if (startupPending && !spine.state.getCurrent(0)?.next)
+                startupPending = false;
             seekTime = undefined;
             onChange?.(snapshot());
         });
@@ -442,6 +454,7 @@ export async function createStandingPreview(
                 if (disposed)
                     return;
 
+                startupPending = false;
                 seekStandingAnimation(spine, time);
                 seekTime = time;
 

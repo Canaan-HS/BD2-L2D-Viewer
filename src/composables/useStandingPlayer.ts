@@ -35,6 +35,30 @@ export function useStandingPlayer(
     let player: StandingPlayer | undefined;
     let voices: StandingVoices | undefined;
     let voicesReady: Promise<void> | undefined;
+    let pendingVoice = false;
+    let abSeeking = false;
+
+    function enforceAbLoop(time: number, duration: number | null) {
+        const start = store.abStart;
+        const end = store.abEnd;
+
+        if (abSeeking || start === null || end === null || !store.playing || document.hidden)
+            return;
+        if (duration === null || start < 0 || end <= start || end > duration + 0.001)
+            return;
+        if (time + 0.005 < end)
+            return;
+
+        abSeeking = true;
+        try
+        {
+            player?.seek(start);
+        }
+        finally
+        {
+            abSeeking = false;
+        }
+    }
 
     function close() {
         controller?.abort();
@@ -44,6 +68,7 @@ export function useStandingPlayer(
         voices?.dispose();
         voices = undefined;
         voicesReady = undefined;
+        pendingVoice = false;
         player?.dispose();
         player = undefined;
         layers.value = undefined;
@@ -70,6 +95,7 @@ export function useStandingPlayer(
         voiceController = undefined;
         voices?.dispose();
         voices = undefined;
+        pendingVoice = false;
         voiceLoading.value = false;
 
         const current = controller;
@@ -94,6 +120,11 @@ export function useStandingPlayer(
 
             created.setVolume(settings.volume);
             voices = created;
+            if (pendingVoice)
+            {
+                pendingVoice = false;
+                void created.playNext().catch((reason) => fail(reason, current));
+            }
         }
         catch (reason)
         {
@@ -128,8 +159,14 @@ export function useStandingPlayer(
             current.signal.throwIfAborted();
 
             const created = await createStandingPreview(element, scene, current.signal, () => {
-                if (controller !== current || current.signal.aborted || selected.voices && settings.loadAudio && !voices)
+                if (controller !== current || current.signal.aborted)
                     return false;
+
+                if (selected.voices && settings.loadAudio && !voices)
+                {
+                    pendingVoice = true;
+                    return true;
+                }
 
                 void voices?.playNext().catch((reason) => fail(reason, current));
                 return true;
@@ -138,7 +175,10 @@ export function useStandingPlayer(
                     zoom.value = value;
             }, (value) => {
                 if (controller === current && !current.signal.aborted)
+                {
                     state.value = value;
+                    enforceAbLoop(value.time, value.duration);
+                }
             });
 
             if (controller !== current || current.signal.aborted)
@@ -269,6 +309,8 @@ export function useStandingPlayer(
                 throw error;
             }
         },
-        stopVoice: () => voices?.stop()
+        stopVoice: () => voices?.stop(),
+        pauseVoice: () => voices?.pause(),
+        resumeVoice: () => voices?.resume()
     };
 }

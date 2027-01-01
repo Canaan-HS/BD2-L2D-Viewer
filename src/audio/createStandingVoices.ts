@@ -14,6 +14,8 @@ export interface StandingVoices {
     dispose(): void;
     setVolume(value: number): void;
     stop(): void;
+    pause(): void;
+    resume(): void;
 }
 
 export async function createStandingVoices(lines: StandingVoiceLine[], signal: AbortSignal, volume = 1): Promise<StandingVoices> {
@@ -190,7 +192,16 @@ export async function createStandingVoices(lines: StandingVoiceLine[], signal: A
             },
             dispose,
             setVolume: (value) => volumeControl!.setVolume(value),
-            stop
+            stop,
+            pause: () => { active?.pause(); },
+            resume: () => {
+                if (!active || active.ended) return;
+                void context?.resume().catch(() => {});
+                void active.play().catch(() => {
+                    if (active && active.paused)
+                        active = undefined;
+                });
+            }
         };
     }
     catch (error)

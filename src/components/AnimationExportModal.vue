@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ScreenshotOptions } from "@/scene/captureScreenshot";
+import type { BackgroundImagePlacement, ScreenshotOptions } from "@/scene/captureScreenshot";
 import type { AnimationSource } from "@/scene/createAnimationSource";
 import type { AnimationExportOptions } from "@/scene/exportAnimation";
 import type { FrameArchiveEstimate } from "@/utils/estimateFrameArchive";
@@ -14,6 +14,7 @@ const props = defineProps<{
     width: number;
     height: number;
     background: string;
+    backgroundImage?: BackgroundImagePlacement;
     filename: string;
     speed: number;
 }>();
@@ -43,7 +44,10 @@ const progress = ref(0);
 const message = ref("");
 const time = ref(0);
 const resultUrl = ref("");
+const resultMime = ref("");
 const resultBytes = ref(0);
+const fallbackNotice = ref("");
+const hasWebCodecs = typeof VideoEncoder !== "undefined";
 const archiveEstimate = ref<FrameArchiveEstimate | null>(null);
 
 let request: AbortController | undefined;
@@ -92,7 +96,9 @@ function clearResult() {
         URL.revokeObjectURL(resultUrl.value);
 
     resultUrl.value = "";
+    resultMime.value = "";
     resultBytes.value = 0;
+    fallbackNotice.value = "";
     archiveEstimate.value = null;
 }
 
@@ -143,6 +149,7 @@ function refresh() {
         width: width.value,
         height: height.value,
         background: props.background,
+        backgroundImage: props.backgroundImage,
         transparent: transparent.value,
         currentCamera: currentCamera.value
     };
@@ -186,9 +193,13 @@ function refresh() {
 }
 
 function download() {
+    const extension = kind.value === "frames"
+        ? "zip"
+        : resultMime.value.includes("mp4") ? "mp4" : "webm";
+
     const link = document.createElement("a");
     link.href = resultUrl.value;
-    link.download = `${props.filename}-${width.value}x${height.value}.${kind.value === "frames" ? "zip" : format.value}`;
+    link.download = `${props.filename}-${width.value}x${height.value}.${extension}`;
     link.click();
 }
 
@@ -217,7 +228,7 @@ async function prepare(save: boolean) {
 
     try
     {
-        const blob = await exportAnimation(current, { ...options.value }, owner.signal, (value, label) => {
+        const { blob, fallback } = await exportAnimation(current, { ...options.value }, owner.signal, (value, label) => {
             if (job === owner && !owner.signal.aborted)
             {
                 progress.value = value;
@@ -230,7 +241,11 @@ async function prepare(save: boolean) {
             return;
 
         resultBytes.value = blob.size;
+        resultMime.value = blob.type;
         resultUrl.value = URL.createObjectURL(blob);
+
+        if (fallback)
+            fallbackNotice.value = `WebCodecs is unavailable in this browser; exported as ${blob.type.includes("mp4") ? "MP4" : "WebM"} via MediaRecorder${options.value.transparent && !blob.type.includes("mp4") ? " (alpha is not preserved)" : ""}.`;
 
         if (save)
         {
@@ -334,6 +349,9 @@ watch(duration, (value) => {
 });
 
 onMounted(() => {
+    if (!hasWebCodecs && format.value === "mp4")
+        format.value = "webm";
+
     dialog.value!.showModal();
     refresh();
 });
@@ -421,7 +439,7 @@ onBeforeUnmount(() => {
                     <label v-if="kind === 'animation'">
                         Format
                         <select v-model="format" aria-label="Video format">
-                            <option value="mp4">MP4</option>
+                            <option v-if="hasWebCodecs" value="mp4">MP4</option>
                             <option value="webm">WebM</option>
                         </select>
                     </label>

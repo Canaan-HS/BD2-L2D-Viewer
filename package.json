@@ -5,22 +5,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "run-s build-main copy-assets",
-    "build-main": "run-p type-check \"build-only {@}\" --",
-    "copy-assets": "node scripts/copy-assets.js",
+    "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
-    "test:spine-runtime": "node --test scripts/spine-runtime.test.mjs",
     "lint": "eslint . --fix"
   },
   "dependencies": {
-    "@esotericsoftware/spine-player": "4.1.55",
-    "@esotericsoftware/spine-player-4.2": "npm:@esotericsoftware/spine-player@4.2.120",
+    "@esotericsoftware/spine-pixi": "4.1.56",
+    "@esotericsoftware/spine-pixi-v7": "4.2.121",
+    "@mediabunny/aac-encoder": "1.66.8",
+    "@noble/hashes": "2.4.0",
     "@tailwindcss/vite": "^4.3.5",
-    "jszip": "^3.10.2",
+    "@zip.js/zip.js": "2.25.1",
     "mediabunny": "^1.66.7",
     "pinia": "^4.1.0",
+    "pixi.js": "7.4.3",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.47",
     "yaml": "^2.9.1"
@@ -37,6 +37,7 @@
     "npm-run-all2": "^9.1.0",
     "typescript": "~6.0.3",
     "vite": "^8.4.2",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.1",
+    "wrangler": "^4.177.0"
   }
 }

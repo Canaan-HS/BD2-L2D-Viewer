@@ -1,5 +1,6 @@
 import type { loadStandingPreviewIndex } from "./loadStandingPreviewIndex";
 
+import { resolveAssetUrl } from "./dataOrigin";
 import { readAsset } from "./readAsset";
 
 export async function loadCharacterIcons(standing: Awaited<ReturnType<typeof loadStandingPreviewIndex>>, signal: AbortSignal): Promise<Map<string, string>> {
@@ -17,7 +18,6 @@ export async function loadCharacterIcons(standing: Awaited<ReturnType<typeof loa
 
     const owners = new Set(standing.items.map(item => item.id));
     const icons = new Map<string, string>();
-    const base = new URL(import.meta.env.BASE_URL, document.baseURI);
 
     for (const item of value.items)
     {
@@ -35,7 +35,7 @@ export async function loadCharacterIcons(standing: Awaited<ReturnType<typeof loa
             throw new Error("Invalid character icon.");
         }
 
-        icons.set(item.id, new URL(file.url, base).href);
+        icons.set(item.id, resolveAssetUrl(file.url).href);
     }
 
     if (standing.items.some(item => item.kind === "character" && !icons.has(item.id)))

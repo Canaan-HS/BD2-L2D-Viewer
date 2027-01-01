@@ -1,4 +1,13 @@
+import { drawBackgroundImage, loadBackgroundImage } from "./backgroundComposite";
 import { Application, Renderer, RenderTexture, MSAA_QUALITY } from "pixi.js";
+
+export interface BackgroundImagePlacement {
+    src: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
 
 export interface ScreenshotOptions {
     width: number;
@@ -6,6 +15,7 @@ export interface ScreenshotOptions {
     transparent: boolean;
     background: string;
     currentCamera: boolean;
+    backgroundImage?: BackgroundImagePlacement;
     preview?: boolean;
 }
 
@@ -69,8 +79,23 @@ export async function captureScreenshot(
         if (!context)
             throw new Error("Could not prepare the screenshot background.");
 
+        let image: HTMLImageElement | undefined;
+        if (options.backgroundImage)
+        {
+            try
+            {
+                image = await loadBackgroundImage(options.backgroundImage.src);
+            }
+            catch
+            {
+                image = undefined;
+            }
+        }
+
         context.save();
         context.globalCompositeOperation = "destination-over";
+        if (image && options.backgroundImage)
+            drawBackgroundImage(context, canvas.width, canvas.height, image, options.backgroundImage);
         context.fillStyle = options.background;
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.restore();

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue";
 
+import { resolveAssetUrl } from "@/data/dataOrigin";
+
 defineProps<{
     error: string
 }>();
@@ -13,7 +15,7 @@ const visible = ref(false);
 const imageFailed = ref(false);
 const imageReady = ref(false);
 
-const imageUrl = `${import.meta.env.BASE_URL}assets/ui/loading-circle.png`;
+const imageUrl = resolveAssetUrl("assets/ui/loading-circle.png").href;
 const timer = window.setTimeout(() => {
     visible.value = true;
 }, 150);

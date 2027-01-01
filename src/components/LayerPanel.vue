@@ -18,6 +18,7 @@ const items = computed(() => {
 
 watch(() => props.layers, () => {
     filter.value = "";
+    props.layers?.setPreview("");
 });
 </script>
 
@@ -30,7 +31,14 @@ watch(() => props.layers, () => {
         <button type="button" :disabled="disabled" @click="layers?.reset()">Show all</button>
         <div class="layer-list min-h-0 flex-1 overflow-y-auto sidebar-scroll">
             <p v-if="!items.length">No layers found.</p>
-            <label v-for="item in items" :key="item.id" :class="{ selected: layers?.state.selected === item.id }">
+            <label
+                v-for="item in items"
+                :key="item.id"
+                :class="{ selected: layers?.state.selected === item.id || layers?.state.preview === item.id }"
+                @mouseenter="!disabled && layers?.setPreview(item.id)"
+                @mouseleave="layers?.setPreview('')"
+                @click="!disabled && layers?.setSelected(item.id)"
+            >
                 <input type="checkbox" :disabled="disabled" :checked="!layers?.state.hidden.includes(item.id)" @change="layers?.setVisible(item.id, ($event.target as HTMLInputElement).checked)">
                 <span :title="item.label">{{ item.label }}</span>
             </label>

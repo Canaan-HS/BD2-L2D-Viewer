@@ -38,6 +38,28 @@ export function useCutscenePlayer(
     let currentScene: CutsceneScene | undefined;
     let appliedPreset: ImportedSpinePreset | undefined;
     let continuePlayback = false;
+    let abSeeking = false;
+
+    function enforceAbLoop(snapshot: CutscenePreviewSnapshot) {
+        const start = store.abStart;
+        const end = store.abEnd;
+        const limit = snapshot.duration ?? snapshot.cycleDuration ?? null;
+
+        if (abSeeking || start === null || end === null || !snapshot.playing || document.hidden || limit === null)
+            return;
+        if (start < 0 || end <= start || end > limit + 0.001 || snapshot.time + 0.005 < end)
+            return;
+
+        abSeeking = true;
+        try
+        {
+            void control((current) => current.seek(start));
+        }
+        finally
+        {
+            abSeeking = false;
+        }
+    }
 
     function invalidate() {
         request?.abort();
@@ -156,7 +178,10 @@ export function useCutscenePlayer(
             {
                 creating = createCutscenePreview(target, scene, owner.signal, (snapshot) => {
                     if (lifetime === owner && status.value === "Ready")
+                    {
                         state.value = snapshot;
+                        enforceAbLoop(snapshot);
+                    }
                 }, (reason) => {
                     if (lifetime === owner && request)
                         fail(reason, request);

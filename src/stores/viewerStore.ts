@@ -11,7 +11,9 @@ export const useViewerStore = defineStore("viewer", {
         ultimateId: "",
         animation: "",
         playing: true,
-        speed: 1
+        speed: 1,
+        abStart: null as number | null,
+        abEnd: null as number | null
     }),
     actions: {
         select(id: string) {
@@ -24,8 +26,14 @@ export const useViewerStore = defineStore("viewer", {
                 fatedId: "",
                 ultimateId: "",
                 animation: "",
-                playing: true
+                playing: true,
+                abStart: null,
+                abEnd: null
             });
+        },
+        clearAbLoop() {
+            this.abStart = null;
+            this.abEnd = null;
         }
     }
 });

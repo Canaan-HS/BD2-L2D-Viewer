@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ScreenshotOptions } from "@/scene/captureScreenshot";
+import type { BackgroundImagePlacement, ScreenshotOptions } from "@/scene/captureScreenshot";
 
 import { validateScreenshotSize } from "@/scene/captureScreenshot";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -9,6 +9,7 @@ const props = defineProps<{
     width: number;
     height: number;
     background: string;
+    backgroundImage?: BackgroundImagePlacement;
     filename: string;
 }>();
 
@@ -127,11 +128,12 @@ function captureOptions(): ScreenshotOptions {
         height: height.value,
         transparent: transparent.value,
         background: props.background,
+        backgroundImage: props.backgroundImage,
         currentCamera: currentCamera.value
     };
 }
 
-watch([width, height, transparent, currentCamera, () => props.background], update);
+watch([width, height, transparent, currentCamera, () => props.background, () => props.backgroundImage], update);
 
 onMounted(() => {
     dialog.value!.showModal();

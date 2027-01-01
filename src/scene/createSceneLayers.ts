@@ -33,6 +33,7 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
         items: [] as Array<{ id: string; label: string }>,
         hidden: [] as string[],
         selected: "",
+        preview: "",
         picking: false
     });
 
@@ -54,6 +55,8 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
     let images: ReadonlyMap<string, Mesh> = new Map();
     let original = new Map<Mesh, boolean>();
     let pointer: { id: number; x: number; y: number; moved: boolean } | undefined;
+    let hoverFrame: number | undefined;
+    let hoverEvent: PointerEvent | undefined;
     let disposed = false;
 
     function meshes() {
@@ -82,6 +85,7 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
         const context = overlay.getContext("2d");
         if (!context)
             return;
+        const ctx = context;
 
         const ratio = app.renderer.resolution;
         const width = Math.max(1, app.view.clientWidth);
@@ -96,38 +100,50 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
 
-        if (!state.picking || !state.selected)
-            return;
+        const locked = state.picking ? state.selected : "";
+        const preview = state.preview;
+        const byId = meshes();
 
-        const mesh = [...meshes()].find(([, id]) => id === state.selected)?.[0];
-        if (!(mesh instanceof Mesh) || !mesh.worldVisible || !mesh.renderable || mesh.worldAlpha <= 0)
-            return;
+        function stroke(id: string, fill: string, outline: string) {
+            const mesh = [...byId].find(([, key]) => key === id)?.[0];
+            if (!(mesh instanceof Mesh) || !mesh.worldVisible || !mesh.renderable || mesh.worldAlpha <= 0)
+                return;
 
-        const vertices = mesh.geometry.getBuffer("aVertexPosition").data;
-        const indices = mesh.geometry.getIndex().data;
-        context.beginPath();
+            const vertices = mesh.geometry.getBuffer("aVertexPosition").data;
+            const indices = mesh.geometry.getIndex().data;
+            ctx.beginPath();
 
-        for (let index = 0; index < indices.length; index += 3)
-        {
-            for (let corner = 0; corner < 3; corner++)
+            for (let index = 0; index < indices.length; index += 3)
             {
-                const offset = indices[index + corner] * 2;
-                const point = mesh.worldTransform.apply(new Point(vertices[offset], vertices[offset + 1]));
+                for (let corner = 0; corner < 3; corner++)
+                {
+                    const offset = indices[index + corner] * 2;
+                    const point = mesh.worldTransform.apply(new Point(vertices[offset], vertices[offset + 1]));
 
-                if (corner === 0)
-                    context.moveTo(point.x, point.y);
-                else
-                    context.lineTo(point.x, point.y);
+                    if (corner === 0)
+                        ctx.moveTo(point.x, point.y);
+                    else
+                        ctx.lineTo(point.x, point.y);
+                }
+
+                ctx.closePath();
             }
 
-            context.closePath();
+            ctx.fillStyle = fill;
+            ctx.strokeStyle = outline;
+            ctx.lineWidth = 0.75;
+            ctx.fill();
+            ctx.stroke();
         }
 
-        context.fillStyle = "rgba(129, 140, 248, 0.25)";
-        context.strokeStyle = "#a5b4fc";
-        context.lineWidth = 0.75;
-        context.fill();
-        context.stroke();
+        if (locked)
+            stroke(locked, "rgba(129, 140, 248, 0.35)", "#818cf8");
+
+        if (preview && preview !== locked)
+        {
+            const hidden = state.hidden.includes(preview);
+            stroke(preview, hidden ? "rgba(248, 113, 113, 0.2)" : "rgba(129, 140, 248, 0.25)", hidden ? "#f87171" : "#a5b4fc");
+        }
     }
 
     function setVisible(id: string, visible: boolean) {
@@ -142,6 +158,8 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
 
             if (state.selected === id)
                 state.selected = "";
+            if (state.preview === id)
+                state.preview = "";
         }
 
         apply();
@@ -160,6 +178,7 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
     function reset() {
         state.hidden = [];
         state.selected = "";
+        state.preview = "";
 
         apply();
         app.render();
@@ -171,20 +190,12 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
             : undefined;
     }
 
-    function pointerMove(event: PointerEvent) {
-        if (pointer?.id === event.pointerId && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 8)
-            pointer.moved = true;
-    }
-
-    function pointerUp(event: PointerEvent) {
-        const start = pointer;
-        pointer = undefined;
-
-        if (!state.picking || !start || start.moved || start.id !== event.pointerId || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8)
-            return;
-
+    function pickAt(clientX: number, clientY: number): string {
         const rect = app.view.getBoundingClientRect();
-        const point = new Point((event.clientX - rect.left) * app.screen.width / rect.width, (event.clientY - rect.top) * app.screen.height / rect.height);
+        if (rect.width <= 0 || rect.height <= 0)
+            return "";
+
+        const point = new Point((clientX - rect.left) * app.screen.width / rect.width, (clientY - rect.top) * app.screen.height / rect.height);
         const candidates = meshes();
 
         function pick(object: DisplayObject): string | undefined {
@@ -206,7 +217,47 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
                 : undefined;
         }
 
-        const found = pick(app.stage) ?? "";
+        return pick(app.stage) ?? "";
+    }
+
+    function flushHover() {
+        hoverFrame = undefined;
+        const event = hoverEvent;
+        hoverEvent = undefined;
+        if (!event || disposed || !state.picking)
+            return;
+
+        const rect = app.view.getBoundingClientRect();
+        const inside = event.clientX >= rect.left && event.clientX <= rect.right &&
+            event.clientY >= rect.top && event.clientY <= rect.bottom;
+        const next = inside ? pickAt(event.clientX, event.clientY) : "";
+
+        if (next !== state.preview)
+        {
+            state.preview = next;
+            app.render();
+        }
+    }
+
+    function pointerMove(event: PointerEvent) {
+        if (pointer?.id === event.pointerId && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 8)
+            pointer.moved = true;
+
+        if (state.picking && !pointer)
+        {
+            hoverEvent = event;
+            hoverFrame ??= requestAnimationFrame(flushHover);
+        }
+    }
+
+    function pointerUp(event: PointerEvent) {
+        const start = pointer;
+        pointer = undefined;
+
+        if (!state.picking || !start || start.moved || start.id !== event.pointerId || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8)
+            return;
+
+        const found = pickAt(event.clientX, event.clientY);
         state.selected = found === state.selected ? "" : found;
 
         app.render();
@@ -214,6 +265,12 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
 
     function cancelPointer() {
         pointer = undefined;
+        hoverEvent = undefined;
+        if (hoverFrame !== undefined)
+        {
+            cancelAnimationFrame(hoverFrame);
+            hoverFrame = undefined;
+        }
     }
 
     function keyDown(event: KeyboardEvent) {
@@ -265,7 +322,24 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
 
             state.picking = value;
             state.selected = "";
+            state.preview = "";
 
+            app.render();
+        },
+        setPreview(id: string) {
+            if (disposed || state.preview === id)
+                return;
+
+            state.preview = id;
+            app.render();
+        },
+        setSelected(id: string) {
+            if (disposed || !state.items.some((item) => item.id === id))
+                return;
+
+            state.picking = true;
+            state.selected = state.selected === id ? "" : id;
+            state.preview = "";
             app.render();
         },
         bind(nextSpines: ReadonlyMap<string, LayeredSpine>, nextImages: ReadonlyMap<string, Mesh> = new Map()) {
@@ -287,6 +361,8 @@ export function createSceneLayers(app: Application<HTMLCanvasElement>) {
 
             if (!ids.has(state.selected))
                 state.selected = "";
+            if (!ids.has(state.preview))
+                state.preview = "";
 
             apply();
         },

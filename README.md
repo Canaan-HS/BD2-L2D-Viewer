@@ -37,7 +37,7 @@ SOFTWARE.
 
 This fork adds the following features on top of the original project.
 
-### Loading External Models
+### External Models
 
 You can load your own Spine models without touching the source code. Create an
 `external-models.yaml` file at the project root and list the folders to scan:
@@ -48,31 +48,35 @@ paths:
 ```
 
 While running `pnpm dev`, the dev server scans those folders for Spine models —
-a `.atlas` file together with a `.skel` (binary or JSON) skeleton and its texture
-images — and lists them in the character sidebar with an EX badge.
+a `.atlas` file together with a `.skel` or `.json` skeleton and its texture
+images — and lists them in the character sidebar under the existing
+**Imported models (IM)** category.
 
 - The folder name is used as the display name. A folder with several atlases
   produces one entry per atlas (`Name`, `Name_2`, ...).
 - If an external model's name matches an in-game character, it inherits that
-  character's costume name, voice lines and icon. Matching is fuzzy, so minor
-  naming differences are tolerated.
-- Backgrounds are picked up automatically: any image with "back" in its filename,
-  or images inside a `textures/` subfolder, and applied as the character's
-  background.
+  character's icon, voice lines, and matched custom background. Matching is
+  fuzzy, so minor naming differences are tolerated.
+- Backgrounds are picked up automatically: any image with `back` in its
+  filename, or images inside a `textures/` subfolder.
 - External models are served by the local dev server, so they only appear while
-  `pnpm dev` is running.
-- A "Custom models" toggle in the character sidebar narrows the list down to
-  external models only.
+  `pnpm dev` is running. The model is loaded on demand when you select it.
 
-### Fullscreen Viewer
+### Custom Background
 
-A fullscreen toggle was added to the player toolbar (native Fullscreen API with a
-CSS fallback). In fullscreen, the toolbar and timeline fade out after a short
-period of inactivity and the cursor hides; moving the mouse brings them back.
+- **BG Image** opens an upload dialog for a custom background image.
+- **Edit background** (image button on the viewer toolbar) lets you drag the
+  background and resize it with the 8 handles.
+- **Clear BG** / **Reset background** removes the custom background and returns
+  to the solid **BG Color**.
+- When a selected character or external model has a matched background, it is
+  applied automatically until you upload your own.
+- Non-transparent screenshots and video/PNG-sequence exports include the
+  background image. Transparent exports keep the background transparent.
 
 ### A-B Loop
 
-Set A and B points at the current playhead to loop a specific section of an
+Set **A** and **B** at the current playhead to loop a specific section of an
 animation. The active range is highlighted on the timeline. It works with both
 regular animations and cutscene sequences, and exports (video and image
 sequence) respect the A-B range. The loop clears automatically when switching
@@ -80,13 +84,14 @@ character or category, or when seeking outside the range.
 
 ### Layer Preview
 
-Hovering over a layer in the sidebar highlights the matching region on the model
-in real time, and clicking locks it in place.
+Enable **Select layers** in the viewer toolbar. Hovering over a layer in the
+sidebar highlights the matching region on the model in real time, and clicking
+locks the selection in place.
 
 ### Voice Lines
 
-Pausing the player pauses the character's voice line too, and resuming
-continues from that point instead of restarting it.
+Pausing the player pauses the character's voice line too, and resuming continues
+from the same position instead of restarting it.
 
 ### Video Export in Firefox
 
@@ -98,6 +103,6 @@ transparent export is not available on that path.
 
 - The animation list can be focused and navigated with the up/down arrow keys
   (the current entry scrolls into view).
-- A button to reset the animation speed back to 1.00x.
-- Double-click a character name to copy it; long names wrap instead of being cut
+- A button resets the animation speed back to `1.00x`.
+- Double-click a character name to copy it. Long names wrap instead of being cut
   off.

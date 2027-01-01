@@ -28,6 +28,8 @@ export interface ImportedSpine {
     skins: string[];
     bones: string[];
     preset?: SpineMatch;
+    iconCharacterId?: string;
+    customBackgrounds?: string[];
     dispose(): void;
 }
 

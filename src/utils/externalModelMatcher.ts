@@ -1,11 +1,13 @@
-import character_list from '@/utils/character_list'
+export interface CatalogNameEntry {
+  id: string
+  label: string
+}
 
 export interface ExternalModelMatch {
   id: string
   charName: string
   costumeName: string
-  spine: string
-  audio: string
+  label: string
 }
 
 interface CostumeVariant {
@@ -14,12 +16,7 @@ interface CostumeVariant {
   tokens: string[]
 }
 
-interface IndexEntry {
-  id: string
-  charName: string
-  costumeName: string
-  spine: string
-  audio: string
+interface IndexEntry extends ExternalModelMatch {
   charRawJoined: string
   charNormJoined: string
   charTokens: string[]
@@ -35,6 +32,15 @@ interface CompiledIndex {
 
 const SEPARATOR_RE = /[\s_\-\[\](){}|\\/.,·:;'"!?*&+~]+/
 const FUZZY_THRESHOLD = 2
+
+export function splitCharacterLabel(label: string): { charName: string, costumeName: string } {
+  const separator = label.indexOf(':')
+  if (separator < 0) return { charName: label.trim(), costumeName: '' }
+  return {
+    charName: label.slice(0, separator).trim(),
+    costumeName: label.slice(separator + 1).trim(),
+  }
+}
 
 function splitName(value: string) {
   const rawParts = value.split(SEPARATOR_RE).filter(Boolean)
@@ -105,27 +111,23 @@ function countCommonTokens(a: readonly string[], b: readonly string[]): number {
   return count
 }
 
-let compiledIndex: CompiledIndex | null = null
-
-function getIndex(): CompiledIndex {
-  if (compiledIndex) return compiledIndex
-
+function compileIndex(entries: readonly CatalogNameEntry[]): CompiledIndex {
   const rawMap = new Map<string, IndexEntry[]>()
   const normMap = new Map<string, IndexEntry[]>()
   const buckets = new Map<number, IndexEntry[]>()
   let maxCharTokens = 0
 
-  for (const [id, char] of Object.entries(character_list)) {
-    const { rawParts, normParts } = splitName(char.charName)
+  for (const item of entries) {
+    const { charName, costumeName } = splitCharacterLabel(item.label)
+    const { rawParts, normParts } = splitName(charName)
     if (!rawParts.length) continue
 
-    const costumeSource = splitName(char.costumeName)
+    const costumeSource = splitName(costumeName)
     const entry: IndexEntry = {
-      id,
-      charName: char.charName,
-      costumeName: char.costumeName,
-      spine: char.spine,
-      audio: char.audio,
+      id: item.id,
+      charName,
+      costumeName,
+      label: item.label,
       charRawJoined: rawParts.join(''),
       charNormJoined: normParts.join(''),
       charTokens: [...normParts],
@@ -156,8 +158,7 @@ function getIndex(): CompiledIndex {
     maxCharTokens = Math.max(maxCharTokens, entry.charTokens.length)
   }
 
-  compiledIndex = { rawMap, normMap, buckets, maxCharTokens }
-  return compiledIndex
+  return { rawMap, normMap, buckets, maxCharTokens }
 }
 
 interface CharCandidates {
@@ -269,25 +270,27 @@ function resolveCostume(entries: IndexEntry[], restRaw: string[], restNorm: stri
   return bestEntry ?? fallback
 }
 
-export function matchExternalModel(modelName: string): ExternalModelMatch | null {
-  const index = getIndex()
-  const { rawParts, normParts } = splitName(modelName)
-  if (!normParts.length) return null
+export function createExternalModelMatcher(entries: readonly CatalogNameEntry[]) {
+  const index = compileIndex(entries)
 
-  const maxWindow = Math.min(normParts.length, index.maxCharTokens + FUZZY_THRESHOLD)
+  return function matchExternalModel(modelName: string): ExternalModelMatch | null {
+    const { rawParts, normParts } = splitName(modelName)
+    if (!normParts.length) return null
 
-  const candidates =
-    matchExact(index.rawMap, rawParts, maxWindow) ??
-    matchExact(index.normMap, normParts, maxWindow) ??
-    matchFuzzy(index, normParts, maxWindow)
-  if (!candidates) return null
+    const maxWindow = Math.min(normParts.length, index.maxCharTokens + FUZZY_THRESHOLD)
 
-  const chosen = resolveCostume(candidates.entries, rawParts.slice(candidates.consumed), normParts.slice(candidates.consumed))
-  return {
-    id: chosen.id,
-    charName: chosen.charName,
-    costumeName: chosen.costumeName,
-    spine: chosen.spine,
-    audio: chosen.audio,
+    const candidates =
+      matchExact(index.rawMap, rawParts, maxWindow) ??
+      matchExact(index.normMap, normParts, maxWindow) ??
+      matchFuzzy(index, normParts, maxWindow)
+    if (!candidates) return null
+
+    const chosen = resolveCostume(candidates.entries, rawParts.slice(candidates.consumed), normParts.slice(candidates.consumed))
+    return {
+      id: chosen.id,
+      charName: chosen.charName,
+      costumeName: chosen.costumeName,
+      label: chosen.label,
+    }
   }
 }

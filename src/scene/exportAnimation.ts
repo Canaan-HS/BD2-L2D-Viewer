@@ -41,12 +41,17 @@ export function validateAnimationExport(options: AnimationExportOptions, width: 
     }
 }
 
+export interface AnimationExportResult {
+    blob: Blob;
+    fallback: boolean;
+}
+
 export async function exportAnimation(
     source: AnimationSource,
     options: AnimationExportOptions,
     signal: AbortSignal,
     progress: (value: number, label: string) => void
-): Promise<Blob> {
+): Promise<AnimationExportResult> {
     validateAnimationExport(options, source.canvas.width, source.canvas.height);
     signal.throwIfAborted();
 
@@ -101,7 +106,7 @@ export async function exportAnimation(
             const result = await zip.close();
             signal.throwIfAborted();
             progress(1, "ZIP ready");
-            return result;
+            return { blob: result, fallback: false };
         }
         catch (error)
         {
@@ -132,23 +137,35 @@ export async function exportAnimation(
     const candidates = options.format === "mp4" ? ["avc"] as const : ["vp9", "vp8"] as const;
     let codec: "avc" | "vp9" | "vp8" | undefined;
 
-    for (const candidate of candidates)
+    try
     {
-        if (await canEncodeVideo(candidate, {
-            width: source.canvas.width,
-            height: source.canvas.height,
-            frameRate: options.fps,
-            ...encoding
-        }))
+        for (const candidate of candidates)
         {
-            codec = candidate;
-            break;
+            if (await canEncodeVideo(candidate, {
+                width: source.canvas.width,
+                height: source.canvas.height,
+                frameRate: options.fps,
+                ...encoding
+            }))
+            {
+                codec = candidate;
+                break;
+            }
         }
+    }
+    catch
+    {
+        // WebCodecs is not available (e.g. Firefox); try MediaRecorder below.
+        codec = undefined;
     }
 
     signal.throwIfAborted();
     if (!codec)
-        throw new Error("This browser cannot encode the selected format and size. Try WebM, a smaller size or frames.");
+    {
+        progress(0, "WebCodecs unavailable; using MediaRecorder");
+        const blob = await exportAnimationMediaRecorder(source, options, signal, progress);
+        return { blob, fallback: true };
+    }
 
     progress(0, "Checking export colors");
     const colorSpace = await measureAnimationColorSpace(
@@ -280,7 +297,10 @@ export async function exportAnimation(
             throw new Error("The encoder produced no animation.");
 
         progress(1, "Ready");
-        return new Blob([target.buffer], { type: options.format === "mp4" ? "video/mp4" : "video/webm" });
+        return {
+            blob: new Blob([target.buffer], { type: options.format === "mp4" ? "video/mp4" : "video/webm" }),
+            fallback: false
+        };
     }
     finally
     {
@@ -289,4 +309,135 @@ export async function exportAnimation(
         if (output.state !== "finalized" && output.state !== "canceled")
             await output.cancel();
     }
+}
+
+// Firefox and some other browsers do not expose WebCodecs encoders. Record the
+// export canvas in real time with MediaRecorder as a WebM (or MP4 if supported)
+// fallback, preserving audio when available.
+async function exportAnimationMediaRecorder(
+    source: AnimationSource,
+    options: AnimationExportOptions,
+    signal: AbortSignal,
+    progress: (value: number, label: string) => void
+): Promise<Blob> {
+    if (typeof MediaRecorder === "undefined" || typeof source.canvas.captureStream !== "function")
+        throw new Error("This browser cannot encode video. Try exporting PNG frames instead.");
+
+    const mimeType = [
+        options.format === "mp4" ? "video/mp4" : "",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm"
+    ].find((type) => type && MediaRecorder.isTypeSupported(type));
+
+    if (!mimeType)
+        throw new Error("This browser cannot record video. Try exporting PNG frames instead.");
+
+    signal.throwIfAborted();
+
+    const count = animationFrameCount(options);
+    const duration = count / options.fps;
+    const stream = source.canvas.captureStream(options.fps);
+    let audioContext: AudioContext | undefined;
+
+    try
+    {
+        let selectedAudio = source.audio;
+
+        if (options.includeAudio && source.audio.voiceLines?.length)
+        {
+            const id = options.voiceLineId ?? source.audio.voiceLines[0].id;
+            if (!source.audio.voiceLines.some((line) => line.id === id))
+                throw new Error("Choose an available standing voice line.");
+
+            selectedAudio = { ...source.audio, cues: source.audio.cues.filter((cue) => cue.id === id) };
+        }
+
+        if (options.includeAudio && selectedAudio.cues.length)
+        {
+            progress(0, "Preparing fallback audio");
+            const buffer = await renderAnimationAudio(selectedAudio, duration, options.speed, signal);
+            signal.throwIfAborted();
+
+            audioContext = new AudioContext();
+            const destination = audioContext.createMediaStreamDestination();
+            const node = audioContext.createBufferSource();
+            node.buffer = buffer;
+            node.connect(destination);
+            node.start(0);
+            destination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+        }
+
+        const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 10_000_000 });
+        const chunks: BlobPart[] = [];
+        let finished: () => void;
+        let failed: (error: Error) => void;
+        const stopped = new Promise<void>((resolve, reject) => {
+            finished = resolve;
+            failed = reject;
+        });
+        void stopped.catch(() => {});
+
+        recorder.ondataavailable = (event) => {
+            if (event.data.size > 0)
+                chunks.push(event.data);
+        };
+        recorder.onerror = () => failed(new Error("The browser failed to record the WebM video."));
+        recorder.onstop = () => finished();
+
+        const cancel = () => {
+            if (recorder.state !== "inactive")
+                recorder.stop();
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+
+        const transparentNote = options.transparent && !mimeType.startsWith("video/mp4")
+            ? " (WebM alpha is not preserved)"
+            : "";
+
+        try
+        {
+            signal.throwIfAborted();
+            if (audioContext?.state === "suspended")
+                await audioContext.resume();
+
+            recorder.start();
+            const frameMs = 1000 / options.fps;
+
+            for (let frame = 0; frame < count; frame++)
+            {
+                signal.throwIfAborted();
+                const started = performance.now();
+                source.render(frame / options.fps * options.speed);
+                progress((frame + 1) / count * 0.95, `Recording frame ${frame + 1} of ${count}${transparentNote}`);
+                await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, frameMs - (performance.now() - started))));
+            }
+
+            signal.throwIfAborted();
+            if (recorder.state === "recording")
+                recorder.stop();
+            await stopped;
+            signal.throwIfAborted();
+
+            progress(1, "Ready");
+            return new Blob(chunks, { type: recorder.mimeType || mimeType });
+        }
+        finally
+        {
+            signal.removeEventListener("abort", cancel);
+            if (recorder.state !== "inactive")
+                recorder.stop();
+
+            await audioContext?.close().catch(() => {});
+        }
+    }
+    catch (error)
+    {
+        stream.getTracks().forEach((track) => track.stop());
+        if (audioContext && audioContext.state !== "closed")
+            await audioContext.close().catch(() => {});
+        throw error;
+    }
+
+    stream.getTracks().forEach((track) => track.stop());
 }
