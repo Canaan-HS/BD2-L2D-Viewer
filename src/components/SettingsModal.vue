@@ -133,6 +133,10 @@ dl {
     gap: 0.5rem 1rem;
 }
 
+dt {
+    text-align: center;
+}
+
 kbd {
     padding: 0.125rem 0.5rem;
     border: 1px solid var(--line);
@@ -163,6 +167,7 @@ kbd {
 }
 
 .reset {
-    margin-top: 1rem;
+    display: flex;
+    margin: 1rem 0 0 auto;
 }
 </style>
