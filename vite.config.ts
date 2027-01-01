@@ -3,7 +3,7 @@ import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
-import externalModelsPlugin from "./scripts/vite-plugin-external-models";
+import externalModelsPlugin from "./scripts/vite-plugin-external-models.ts";
 
 // https://vite.dev/config/
 export default defineConfig({

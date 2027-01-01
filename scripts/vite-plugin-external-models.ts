@@ -1,319 +1,248 @@
-import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { readFile, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { Plugin, ViteDevServer } from 'vite'
+import type { Plugin } from 'vite'
+
+import { readSpineVersion } from '../src/spine/readSpineVersion.ts'
 
 const CONFIG_FILE = 'external-models.yaml'
-const LIST_ROUTE = '/list'
-const FILE_ROUTE_PREFIX = '/file/'
+const FILE_ROUTE = '/external-models/file/'
 const MAX_SCAN_DEPTH = 32
-const ATLAS_SUFFIX = /\.atlas$/i
-const SKELETON_JSON_SUFFIX = /\.json$/i
-const SKELETON_BINARY_SUFFIX = /\.skel$/i
-const IMAGE_FILE_PATTERN = /\.(?:png|webp|jpe?g)$/i
-const ATLAS_PAGE_PATTERN = /[^\s"']+?\.(?:png|webp|jpe?g)\b/gi
-const ATTACHMENT_DIR_NAMES = new Set(['textures'])
-const BACK_FILE_PATTERN = /back/i
+const IMAGE_FILE = /\.(?:png|webp|jpe?g)$/i
+const SKELETON_FILE = /\.(?:skel|json)$/i
 
-interface ExternalModelEntry {
+type Mode = 'separate' | 'replace'
+
+interface Root {
+  dir: string
+  mode: Mode
+}
+
+interface Model {
   id: string
   name: string
+  stem: string
+  mode: Mode
+  format: 'binary' | 'json'
+  version: string
+  skeleton: string
   atlas: string
-  skel: string | null
-  json: string | null
-  images: string[]
-  backgrounds?: string[]
+  pages: Record<string, string>
+  backgrounds: string[]
+  date: string
+  added: number
 }
+
+const shortHash = (value: string) => createHash('sha1').update(value).digest('hex').slice(0, 12)
+const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 
 export default function externalModelsPlugin(): Plugin {
   return {
     name: 'bd2-external-models',
     apply: 'serve',
-    configureServer(server: ViteDevServer) {
-      const projectRoot = server.config.root ?? process.cwd()
-      server.middlewares.use('/external-models', (req, res) => {
-        handleRequest(projectRoot, req, res).catch(error => {
-          if (!res.headersSent) {
-            res.statusCode = 500
-            res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+    configureServer(server) {
+      const configPath = path.join(server.config.root, CONFIG_FILE)
+      const folders = new Map<string, string>()
+      const modelFiles = new Map<string, { skeleton: string, atlas: string, pages: Array<[string, string]> }>()
+
+      function fileUrl(dir: string, relative: string) {
+        const id = shortHash(dir)
+        folders.set(id, dir)
+        return FILE_ROUTE + id + '/' + relative.split('/').map(encodeURIComponent).join('/')
+      }
+
+      async function collect(dir: string, mode: Mode, depth: number, out: Map<string, Model>): Promise<void> {
+        const dirents = await readdir(dir, { withFileTypes: true }).catch(() => [] as Dirent[])
+        const children = depth >= MAX_SCAN_DEPTH
+          ? []
+          : dirents.filter(item => item.isDirectory() && !item.name.startsWith('.'))
+
+        await Promise.all([
+          addModels(dir, mode, dirents, out),
+          ...children.map(item => collect(path.join(dir, item.name), mode, depth + 1, out)),
+        ])
+      }
+
+      async function addModels(dir: string, mode: Mode, dirents: Dirent[], out: Map<string, Model>) {
+        const files = dirents.filter(item => item.isFile()).map(item => item.name)
+        const atlases = files.filter(name => /\.atlas$/i.test(name)).sort()
+        const unused = files.filter(name => SKELETON_FILE.test(name)).sort()
+        if (!atlases.length || !unused.length) return
+
+        const byName = new Map(files.map(name => [name.toLowerCase(), name]))
+        const pairs: Array<{ atlas: string, skeleton: string }> = []
+
+        for (const atlas of atlases) {
+          const stem = atlas.slice(0, -'.atlas'.length).toLowerCase()
+          const found =
+            unused.find(name => name.toLowerCase() === `${stem}.skel`) ??
+            unused.find(name => name.toLowerCase() === `${stem}.json`) ??
+            unused.find(name => /\.skel$/i.test(name)) ??
+            unused[0]
+          if (!found) break
+          unused.splice(unused.indexOf(found), 1)
+          pairs.push({ atlas, skeleton: found })
+        }
+
+        const models = await Promise.all(pairs.map(async ({ atlas, skeleton }, index) => {
+          try {
+            const format = /\.skel$/i.test(skeleton) ? 'binary' as const : 'json' as const
+            const skeletonPath = path.join(dir, skeleton)
+            const [bytes, atlasText, info] = await Promise.all([
+              readFile(skeletonPath),
+              readFile(path.join(dir, atlas), 'utf8'),
+              stat(skeletonPath),
+            ])
+            const version = format === 'binary'
+              ? readSpineVersion(bytes, format)
+              : /"spine"\s*:\s*"([^"]+)"/.exec(bytes.toString('utf8'))?.[1] ?? ''
+
+            const pages = atlasText.replace(/^\uFEFF/, '').split(/\r?\n/)
+              .filter(line => !/^\s/.test(line) && IMAGE_FILE.test(line.trim()))
+              .flatMap(line => {
+                const page = line.trim()
+                const file = byName.get(page.replace(/\\/g, '/').split('/').pop()!.toLowerCase())
+                return file ? [[page, file] as [string, string]] : []
+              })
+
+            const name = index === 0 ? path.basename(dir) : `${path.basename(dir)}_${index + 1}`
+            const id = shortHash(skeletonPath)
+            modelFiles.set(id, {
+              skeleton: skeletonPath,
+              atlas: path.join(dir, atlas),
+              pages: pages.map(([page, file]) => [page, path.join(dir, file)]),
+            })
+
+            const model: Model = {
+              id,
+              name,
+              stem: skeleton.replace(SKELETON_FILE, '').toLowerCase(),
+              mode,
+              format,
+              version,
+              skeleton: fileUrl(dir, skeleton),
+              atlas: fileUrl(dir, atlas),
+              pages: Object.fromEntries(pages.map(([page, file]) => [page, fileUrl(dir, file)])),
+              backgrounds: [] as string[],
+              date: info.mtime.toISOString().slice(0, 10),
+              // Copying keeps the old mtime but gives a new creation time.
+              added: Math.round(Math.max(info.birthtimeMs, info.mtimeMs)),
+            }
+
+            return { model, used: pages.map(([, file]) => file.toLowerCase()) }
+          } catch (error) {
+            console.warn(`[external-models] Skipped ${path.join(dir, atlas)}: ${error instanceof Error ? error.message : error}`)
+            return null
           }
+        }))
+
+        const found = models.filter(item => item !== null)
+        const backgrounds = await collectBackgrounds(dir, dirents, new Set(found.flatMap(item => item.used)))
+
+        for (const { model } of found) {
+          model.backgrounds = backgrounds.map(file => fileUrl(dir, file))
+          out.set(model.id, model)
+        }
+      }
+
+      async function collectBackgrounds(dir: string, dirents: Dirent[], used: Set<string>) {
+        const usable = (name: string) => IMAGE_FILE.test(name) && !used.has(name.toLowerCase())
+        const found = dirents
+          .filter(item => item.isFile() && usable(item.name) && /back/i.test(item.name))
+          .map(item => item.name)
+
+        for (const item of dirents) {
+          if (!item.isDirectory() || item.name.toLowerCase() !== 'textures') continue
+          const nested = await readdir(path.join(dir, item.name), { withFileTypes: true }).catch(() => [] as Dirent[])
+          found.push(...nested.filter(file => file.isFile() && usable(file.name)).map(file => `${item.name}/${file.name}`))
+        }
+
+        return found.sort((a, b) => a.localeCompare(b))
+      }
+
+      async function readRoots(): Promise<Root[]> {
+        let config: unknown
+        try {
+          config = parseYaml(await readFile(configPath, 'utf8'))
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+            console.warn(`[external-models] Failed to read ${CONFIG_FILE}: ${error instanceof Error ? error.message : error}`)
+          return []
+        }
+
+        const { paths, mode } = (Array.isArray(config) ? { paths: config } : config ?? {}) as { paths?: unknown[], mode?: unknown }
+        const toMode = (value: unknown): Mode => value === 'replace' ? 'replace' : 'separate'
+
+        return (paths ?? []).flatMap(item => {
+          const entry = typeof item === 'string' ? { path: item } : item as { path?: unknown, mode?: unknown } | null
+          return typeof entry?.path === 'string' && entry.path.trim()
+            ? [{ dir: path.resolve(entry.path.trim()), mode: toMode(entry.mode ?? mode) }]
+            : []
+        })
+      }
+
+      async function list() {
+        const models = new Map<string, Model>()
+
+        for (const root of await readRoots()) {
+          if (!await stat(root.dir).catch(() => null)) {
+            console.warn(`[external-models] Configured path not found: ${root.dir}`)
+            continue
+          }
+          await collect(root.dir, root.mode, 0, models)
+        }
+
+        return [...models.values()].sort((a, b) => a.name.localeCompare(b.name))
+      }
+
+      async function matchKey(id: string) {
+        const files = modelFiles.get(id)
+        if (!files) return ''
+
+        const hash = async (file: string) => sha256(await readFile(file))
+        const pages = [...files.pages].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+        const [skeleton, atlas, ...hashes] = await Promise.all([files.skeleton, files.atlas, ...pages.map(([, file]) => file)].map(hash))
+
+        return sha256(JSON.stringify([skeleton, atlas, pages.map(([page], index) => [page, hashes[index]])]))
+      }
+
+      server.middlewares.use('/external-models', (req, res) => {
+        const notFound = () => {
+          res.statusCode = 404
+          res.end('Not found')
+        }
+
+        const handle = async () => {
+          const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname)
+
+          if (pathname === '/list') {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(JSON.stringify(await list()))
+            return
+          }
+
+          if (pathname.startsWith('/key/')) {
+            res.end(await matchKey(pathname.slice('/key/'.length)))
+            return
+          }
+
+          const [, folder, relative] = /^\/file\/([^/]+)\/(.+)$/s.exec(pathname) ?? []
+          const dir = folders.get(folder ?? '')
+          const file = dir && relative ? path.resolve(dir, relative) : ''
+          if (!dir || !file.startsWith(path.resolve(dir) + path.sep)) return notFound()
+
+          res.setHeader('Content-Type', IMAGE_FILE.test(file) ? 'image/' + path.extname(file).slice(1).toLowerCase() : 'application/octet-stream')
+          createReadStream(file).on('error', notFound).pipe(res)
+        }
+
+        handle().catch(error => {
+          res.statusCode = 500
           res.end(`[external-models] ${error instanceof Error ? error.message : String(error)}`)
         })
       })
     },
-  }
-}
-
-async function handleRequest(projectRoot: string, req: IncomingMessage, res: ServerResponse) {
-  let pathname: string
-  try {
-    const requestUrl = new URL(req.url ?? '/', 'http://localhost')
-    pathname = decodeURIComponent(requestUrl.pathname)
-  } catch {
-    res.statusCode = 400
-    res.end('Bad request')
-    return
-  }
-
-  if (pathname === LIST_ROUTE) {
-    const roots = await readConfiguredRoots(projectRoot)
-    const entries = await scanRoots(roots)
-    res.statusCode = 200
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify(entries))
-    return
-  }
-
-  const fileMatch = new RegExp(`^${FILE_ROUTE_PREFIX}([^/]+)/(.+)$`, 's').exec(pathname)
-  if (fileMatch?.[1] && fileMatch[2]) {
-    await serveModelFile(projectRoot, fileMatch[1], fileMatch[2], res)
-    return
-  }
-
-  res.statusCode = 404
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-  res.end('Not found')
-}
-
-async function readConfiguredRoots(projectRoot: string): Promise<string[]> {
-  const configPath = path.join(projectRoot, CONFIG_FILE)
-  if (!existsSync(configPath)) return []
-
-  let parsed: unknown
-  try {
-    parsed = parseYaml(await readFile(configPath, 'utf8'))
-  } catch (error) {
-    console.warn(`[external-models] Failed to parse ${CONFIG_FILE}: ${error instanceof Error ? error.message : error}`)
-    return []
-  }
-
-  const rawPaths = Array.isArray(parsed)
-    ? parsed
-    : typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { paths?: unknown }).paths)
-      ? (parsed as { paths: unknown[] }).paths
-      : []
-
-  const roots = rawPaths
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .map(value => path.resolve(value.trim()))
-
-  return [...new Set(roots)]
-}
-
-async function scanRoots(roots: string[]): Promise<ExternalModelEntry[]> {
-  const entries: ExternalModelEntry[] = []
-  for (const root of roots) {
-    if (!(await pathExists(root))) {
-      console.warn(`[external-models] Configured path not found: ${root}`)
-      continue
-    }
-    await collectEntries(root, 0, entries)
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name))
-  return entries
-}
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await stat(target)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function collectEntries(currentDir: string, depth: number, out: ExternalModelEntry[]): Promise<void> {
-  if (depth > MAX_SCAN_DEPTH) return
-
-  let dirents
-  try {
-    dirents = await readdir(currentDir, { withFileTypes: true })
-  } catch {
-    return
-  }
-
-  const files = dirents.filter(dirent => dirent.isFile()).map(dirent => dirent.name)
-  const atlases = files.filter(name => ATLAS_SUFFIX.test(name))
-  const skeletons = files.filter(name => SKELETON_BINARY_SUFFIX.test(name) || SKELETON_JSON_SUFFIX.test(name))
-
-  if (atlases.length > 0 && skeletons.length > 0) {
-    const entries = await buildModelEntries(currentDir, atlases, skeletons, files)
-    const excludedPages = new Set(entries.flatMap(entry => entry.images.map(name => name.toLowerCase())))
-    const backgrounds = await collectBackgrounds(currentDir, dirents, excludedPages)
-    for (const entry of entries) {
-      entry.backgrounds = backgrounds
-    }
-    out.push(...entries)
-  }
-
-  for (const dirent of dirents) {
-    if (!dirent.isDirectory() || dirent.name.startsWith('.')) continue
-    await collectEntries(path.join(currentDir, dirent.name), depth + 1, out)
-  }
-}
-
-async function buildModelEntries(
-  dir: string,
-  atlases: string[],
-  skeletons: string[],
-  allFiles: string[],
-): Promise<ExternalModelEntry[]> {
-  const folderName = path.basename(dir)
-  const usedSkeletons = new Set<string>()
-  const entries: ExternalModelEntry[] = []
-
-  for (const [index, atlas] of atlases.entries()) {
-    const stem = atlas.replace(ATLAS_SUFFIX, '').toLowerCase()
-    const unused = skeletons.filter(name => !usedSkeletons.has(name.toLowerCase()))
-    const skeleton =
-      unused.find(name => equalsIgnoreCase(name, `${stem}.skel`)) ??
-      unused.find(name => equalsIgnoreCase(name, `${stem}.json`)) ??
-      unused.find(name => SKELETON_BINARY_SUFFIX.test(name)) ??
-      unused.find(name => SKELETON_JSON_SUFFIX.test(name))
-
-    if (!skeleton) break
-    usedSkeletons.add(skeleton.toLowerCase())
-
-    entries.push({
-      id: Buffer.from(dir, 'utf8').toString('base64url'),
-      name: index === 0 ? folderName : `${folderName}_${index + 1}`,
-      atlas,
-      skel: SKELETON_BINARY_SUFFIX.test(skeleton) ? skeleton : null,
-      json: SKELETON_JSON_SUFFIX.test(skeleton) ? skeleton : null,
-      images: await extractPageNames(path.join(dir, atlas), allFiles),
-    })
-  }
-
-  return entries
-}
-
-function equalsIgnoreCase(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase()
-}
-
-async function collectBackgrounds(dir: string, dirents: Dirent[], excludedPages: Set<string>): Promise<string[]> {
-  const backgrounds: string[] = []
-  const seen = new Set<string>()
-
-  const addBackground = (relativePath: string) => {
-    const key = relativePath.toLowerCase()
-    if (seen.has(key)) return
-    seen.add(key)
-    backgrounds.push(relativePath)
-  }
-
-  for (const dirent of dirents) {
-    if (!dirent.isFile() || !IMAGE_FILE_PATTERN.test(dirent.name)) continue
-    if (excludedPages.has(dirent.name.toLowerCase())) continue
-    if (BACK_FILE_PATTERN.test(dirent.name)) addBackground(dirent.name)
-  }
-
-  for (const dirent of dirents) {
-    if (!dirent.isDirectory()) continue
-    if (!ATTACHMENT_DIR_NAMES.has(dirent.name.toLowerCase())) continue
-
-    let nestedDirents: Dirent[]
-    try {
-      nestedDirents = await readdir(path.join(dir, dirent.name), { withFileTypes: true })
-    } catch {
-      continue
-    }
-
-    for (const nestedDirent of nestedDirents) {
-      if (!nestedDirent.isFile() || !IMAGE_FILE_PATTERN.test(nestedDirent.name)) continue
-      if (excludedPages.has(nestedDirent.name.toLowerCase())) continue
-      addBackground(`${dirent.name}/${nestedDirent.name}`)
-    }
-  }
-
-  return backgrounds.sort((a, b) => a.localeCompare(b))
-}
-
-async function extractPageNames(atlasFilePath: string, allFiles: string[]): Promise<string[]> {
-  let atlasText = ''
-  try {
-    atlasText = await readFile(atlasFilePath, 'utf8')
-  } catch {
-    atlasText = ''
-  }
-
-  const lowerFileSet = new Set(allFiles.map(name => name.toLowerCase()))
-  const pages: string[] = []
-  const seen = new Set<string>()
-
-  for (const match of atlasText.matchAll(ATLAS_PAGE_PATTERN)) {
-    const pageName = match[0]
-    const key = pageName.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    if (lowerFileSet.has(key)) pages.push(pageName)
-  }
-
-  if (pages.length === 0) {
-    for (const name of allFiles) {
-      if (!IMAGE_FILE_PATTERN.test(name)) continue
-      const key = name.toLowerCase()
-      if (!seen.has(key)) {
-        seen.add(key)
-        pages.push(name)
-      }
-    }
-  }
-
-  return pages
-}
-
-async function serveModelFile(projectRoot: string, modelId: string, fileName: string, res: ServerResponse) {
-  const roots = await readConfiguredRoots(projectRoot)
-  const modelDir = Buffer.from(modelId, 'base64url').toString('utf8')
-  const isAllowedModelDir =
-    modelDir.length > 0 && path.isAbsolute(modelDir) && roots.some(root => isInsideOrEqual(modelDir, root))
-  const filePath = isAllowedModelDir ? path.resolve(modelDir, fileName) : null
-
-  if (!filePath || !isInsideOrEqual(filePath, modelDir)) {
-    res.statusCode = 403
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-    res.end('Forbidden')
-    return
-  }
-
-  let data: Buffer
-  try {
-    data = await readFile(filePath)
-  } catch {
-    res.statusCode = 404
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-    res.end('Not found')
-    return
-  }
-
-  res.statusCode = 200
-  res.setHeader('Content-Type', getContentType(fileName))
-  res.end(data)
-}
-
-function isInsideOrEqual(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child)
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
-}
-
-function getContentType(fileName: string): string {
-  switch (path.extname(fileName).toLowerCase()) {
-    case '.png':
-      return 'image/png'
-    case '.webp':
-      return 'image/webp'
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg'
-    case '.json':
-      return 'application/json; charset=utf-8'
-    case '.atlas':
-      return 'text/plain; charset=utf-8'
-    default:
-      return 'application/octet-stream'
   }
 }
