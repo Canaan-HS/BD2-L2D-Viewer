@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import changelog from "@/utils/changelog";
+import localChangelog from "@/utils/changelog";
+import { loadChangelog, type ChangelogEntry } from "@/data/loadChangelog";
 import { vBackdrop } from "@/utils/closeOnBackdrop";
 import { locale, t } from "@/i18n";
 
@@ -17,23 +18,27 @@ const search = ref("");
 const visibleCount = ref(batchSize);
 
 const dateFormat = new Intl.DateTimeFormat(locale.value, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-const updates = changelog.map((entry, index) => {
-    const [day, month, year] = entry.date.split("/").map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    const changes = entry.changes;
 
-    return {
-        id: index,
-        iso: date.toISOString().slice(0, 10),
-        label: dateFormat.format(date),
-        changes,
-        text: `${entry.date} ${dateFormat.format(date)} ${changes.join(" ")}`.toLowerCase()
-    };
-});
+function buildUpdates(entries: ChangelogEntry[]) {
+    return entries.map((entry, index) => {
+        const [day, month, year] = entry.date.split("/").map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        const changes = entry.changes;
 
+        return {
+            id: index,
+            iso: date.toISOString().slice(0, 10),
+            label: dateFormat.format(date),
+            changes,
+            text: `${entry.date} ${dateFormat.format(date)} ${changes.join(" ")}`.toLowerCase()
+        };
+    });
+}
+
+const updates = ref(buildUpdates(localChangelog));
 const filteredUpdates = computed(() => {
     const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    return updates.filter(entry => terms.every(term => entry.text.includes(term)));
+    return updates.value.filter(entry => terms.every(term => entry.text.includes(term)));
 });
 
 const visibleUpdates = computed(() => filteredUpdates.value.slice(0, visibleCount.value));
@@ -44,8 +49,20 @@ watch(search, () => {
         history.value.scrollTop = 0;
 });
 
-onMounted(() => dialog.value?.showModal());
-onBeforeUnmount(() => dialog.value?.close());
+let request: AbortController | undefined;
+
+onMounted(() => {
+    dialog.value?.showModal();
+    request = new AbortController();
+    void loadChangelog(request.signal)
+        .then(entries => { updates.value = buildUpdates(entries); })
+        .catch(() => {});
+});
+
+onBeforeUnmount(() => {
+    request?.abort();
+    dialog.value?.close();
+});
 </script>
 
 <template>
