@@ -1,6 +1,7 @@
-import type { CharacterVersion } from "@/data/loadCharacterVersions";
+import type { CharacterVersion } from "@/data/loadCatalog";
 
 import { defineStore } from "pinia";
+import { useSettingsStore } from "./settingsStore";
 
 export const useViewerStore = defineStore("viewer", {
     state: () => ({
@@ -11,7 +12,6 @@ export const useViewerStore = defineStore("viewer", {
         ultimateId: "",
         animation: "",
         playing: true,
-        speed: 1,
         abStart: null as number | null,
         abEnd: null as number | null
     }),
@@ -22,6 +22,7 @@ export const useViewerStore = defineStore("viewer", {
 
             this.$patch({
                 selectedId: id,
+                characterVersion: useSettingsStore().characterVersion,
                 mode: "character",
                 fatedId: "",
                 ultimateId: "",

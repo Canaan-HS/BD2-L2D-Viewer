@@ -1,3 +1,4 @@
+import { t } from "@/i18n";
 import type { AnimationSource } from "@/scene/createAnimationSource";
 import type { AnimationExportOptions } from "@/scene/exportAnimation";
 
@@ -51,7 +52,7 @@ export async function estimateFrameArchive(
         signal.throwIfAborted();
 
         total += blob.size;
-        progress((sample + 1) / samples, `Estimating frame ${sample + 1} of ${samples}`);
+        progress((sample + 1) / samples, t("export.estimateFrame", { n: sample + 1, total: samples }));
 
         await new Promise<void>(resolve => setTimeout(resolve, 0));
     }

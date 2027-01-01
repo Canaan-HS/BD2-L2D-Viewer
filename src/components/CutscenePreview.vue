@@ -4,7 +4,7 @@ import type { CutsceneVoiceLanguage } from "@/audio/loadCutsceneAudio";
 
 import { loadCutsceneScene } from "@/data/loadCutsceneScene";
 import { createCutscenePreview } from "@/scene/createCutscenePreview";
-import { loadCutscenePreviewIndex, type CutscenePreviewEntry } from "@/data/loadCutscenePreviewIndex";
+import { loadCutscenePreviewIndex, type CutscenePreviewEntry } from "@/data/loadCatalog";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 const previewSources = ref<CutscenePreviewEntry[]>([]);
@@ -86,7 +86,7 @@ async function open() {
 
     try
     {
-        const loaded = await loadCutsceneScene(selected.catalogUrl, current.signal, selected.variant);
+        const loaded = await loadCutsceneScene(selected.catalogUrl, current.signal);
 
         current.signal.throwIfAborted();
 

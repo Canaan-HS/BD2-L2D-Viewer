@@ -2,7 +2,7 @@
 import type { StandingVoices } from "@/audio/createStandingVoices";
 
 import { createStandingVoices } from "@/audio/createStandingVoices";
-import { loadStandingPreviewIndex, type StandingPreviewEntry, type StandingVoiceLanguage } from "@/data/loadStandingPreviewIndex";
+import { loadStandingPreviewIndex, type StandingPreviewEntry, type StandingVoiceLanguage } from "@/data/loadCatalog";
 import { loadStandingScene } from "@/data/loadStandingScene";
 import { createStandingPreview } from "@/spine/createStandingPreview";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -24,7 +24,7 @@ const selectedAnimation = ref("");
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value));
 const language = computed<StandingVoiceLanguage>({
     get: () => settings.audioLanguage,
-    set: (value) => settings.setAudioLanguage(value),
+    set: (value) => { settings.audioLanguage = value; },
 });
 
 const filtered = computed(() => {

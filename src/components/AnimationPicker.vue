@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { t } from "@/i18n";
 
 const props = defineProps<{
     options: ReadonlyArray<{ id: string; label: string }>;
     selected: string;
-    fullscreen?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -18,8 +18,6 @@ const search = ref("");
 const offset = ref(0);
 const focused = ref(props.selected);
 
-const desktop = window.matchMedia("(min-width: 1152px)");
-
 let drag: { id: number; y: number } | undefined;
 let dismissFrame = 0;
 
@@ -28,15 +26,46 @@ const filtered = computed(() => {
     return props.options.filter((option) => terms.every((term) => option.label.toLowerCase().includes(term)));
 });
 
-const positions = computed(() => new Map(props.options.map((option, index) => [option.id, index + 1])));
+const order = new Intl.Collator("en", { numeric: true });
+
+// "mix2_attack" belongs to mix2 and "idle3" to idle; default playback sits with the idles.
+function groupOf(option: { id: string; label: string }) {
+    if (!option.id)
+        return "idle";
+
+    const name = option.label.toLowerCase();
+
+    return /^([^_/]+)[_/]/.exec(name)?.[1] ?? name.replace(/[\s.-]*\d+$/, "");
+}
+
+const groups = computed(() => {
+    const byKey = new Map<string, Array<{ id: string; label: string }>>();
+
+    for (const option of filtered.value)
+    {
+        const key = groupOf(option);
+        const items = byKey.get(key);
+        if (items)
+            items.push(option);
+        else
+            byKey.set(key, [option]);
+    }
+
+    const sorted = [...byKey].sort(([a], [b]) => Number(b === "idle") - Number(a === "idle") || order.compare(a, b));
+    // Names without siblings share one trailing group instead of a row each.
+    const singles = sorted.filter(([key, items]) => items.length === 1 && key !== "idle");
+    const result = sorted
+        .filter((group) => !singles.includes(group))
+        .map(([key, items]) => ({ key, items: items.sort((a, b) => Number(Boolean(a.id)) - Number(Boolean(b.id)) || order.compare(a.label, b.label)) }));
+
+    if (singles.length)
+        result.push({ key: "", items: singles.map(([, items]) => items[0]) });
+
+    return result;
+});
 const focusId = computed(() => filtered.value.some(option => option.id === focused.value)
     ? focused.value
-    : filtered.value[0]?.id);
-
-function closeOnDesktop() {
-    if (desktop.matches && !props.fullscreen)
-        emit("close");
-}
+    : groups.value[0]?.items[0].id);
 
 function backdrop(event: MouseEvent) {
     if (event.target === dialog.value)
@@ -74,13 +103,13 @@ function endDrag(event: TouchEvent) {
 }
 
 function moveFocus(event: KeyboardEvent) {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key))
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
         return;
 
     const buttons = [...list.value!.querySelectorAll<HTMLButtonElement>("button")];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-        : Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)));
+        : Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1)));
 
     event.preventDefault();
     buttons[next]?.focus();
@@ -91,21 +120,17 @@ function focusFirst() {
 }
 
 onMounted(async () => {
-    desktop.addEventListener("change", closeOnDesktop);
     dialog.value!.showModal();
 
     await nextTick();
 
     const selected = list.value?.querySelector<HTMLButtonElement>("[aria-selected=true]");
     selected?.scrollIntoView({ block: "nearest" });
-
-    if (props.fullscreen && desktop.matches)
-        selected?.focus({ preventScroll: true });
+    selected?.focus({ preventScroll: true });
 });
 
 onBeforeUnmount(() => {
     cancelAnimationFrame(dismissFrame);
-    desktop.removeEventListener("change", closeOnDesktop);
     dialog.value?.close();
 });
 </script>
@@ -116,7 +141,6 @@ onBeforeUnmount(() => {
         ref="dialog"
         class="animation-sheet"
         aria-labelledby="animation-picker-title"
-        :class="{ 'is-fullscreen': fullscreen }"
         @click="backdrop"
         @cancel.prevent="emit('close')"
     >
@@ -130,8 +154,8 @@ onBeforeUnmount(() => {
             >
                 <span class="sheet-handle" aria-hidden="true"></span>
                 <div class="sheet-heading">
-                    <h2 id="animation-picker-title">Animations <span>{{ options.length }}</span></h2>
-                    <button type="button" class="sheet-close" aria-label="Close animations" @click="emit('close')">&times;</button>
+                    <h2 id="animation-picker-title">{{ t("panel.animations") }} <span>{{ options.length }}</span></h2>
+                    <button type="button" class="sheet-close" :aria-label="t('common.close')" @click="emit('close')">&times;</button>
                 </div>
             </header>
 
@@ -139,30 +163,26 @@ onBeforeUnmount(() => {
                 <input
                     v-model="search"
                     type="search"
-                    placeholder="Search animations..."
-                    aria-label="Search animations"
+                    :placeholder="t('panel.search')"
+                    :aria-label="t('panel.search')"
                     @keydown.down.prevent="focusFirst"
                 >
             </div>
 
-            <div ref="list" class="sheet-list" role="listbox" aria-label="Animations" @keydown="moveFocus">
-                <button
-                    v-for="option in filtered"
-                    :key="option.id"
-                    type="button"
-                    role="option"
-                    :aria-selected="selected === option.id"
-                    :tabindex="focusId === option.id ? 0 : -1"
-                    @click="emit('select', option.id)"
-                    @focus="focused = option.id"
-                >
-                    <span v-if="fullscreen" class="option-position">{{ positions.get(option.id) }}</span>
-                    <span class="option-label">{{ option.label }}</span>
-                    <svg v-if="selected === option.id" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                        <path d="m5 12 4 4L19 6" />
-                    </svg>
-                </button>
-                <p v-if="!filtered.length" role="status">No animations found.</p>
+            <div ref="list" class="sheet-list" role="listbox" :aria-label="t('panel.animations')" @keydown="moveFocus">
+                <div v-for="group in groups" :key="group.key" class="group" role="group">
+                    <button
+                        v-for="option in group.items"
+                        :key="option.id"
+                        type="button"
+                        role="option"
+                        :aria-selected="selected === option.id"
+                        :tabindex="focusId === option.id ? 0 : -1"
+                        @click="emit('select', option.id)"
+                        @focus="focused = option.id"
+                    >{{ option.label }}</button>
+                </div>
+                <p v-if="!filtered.length" role="status">{{ t("panel.noAnimations") }}</p>
             </div>
         </section>
     </dialog>
@@ -173,18 +193,18 @@ onBeforeUnmount(() => {
     position: fixed;
     inset: auto 0 0;
     width: 100%;
-    max-width: 36rem;
+    max-width: 62rem;
     max-height: 76dvh;
     margin: 0 auto;
     padding: 0;
     overflow: visible;
     border: 0;
     background: transparent;
-    color: #f1f5f9;
+    color: var(--text);
 }
 
 .animation-sheet::backdrop {
-    background: rgb(0 0 0 / 55%);
+    background: rgb(0 0 0 / 30%);
 }
 
 .sheet-panel {
@@ -192,17 +212,16 @@ onBeforeUnmount(() => {
     flex-direction: column;
     max-height: 76dvh;
     overflow: hidden;
-    border: 1px solid #374151;
-    border-bottom: 0;
-    border-radius: 1.25rem 1.25rem 0 0;
-    background: #111827;
-    box-shadow: 0 -12px 40px rgb(0 0 0 / 30%);
+    border: 1px solid var(--line);
+    border-radius: 1rem 1rem 0 0;
+    background: var(--surface);
+    box-shadow: 0 -12px 40px rgb(0 0 0 / 35%);
     animation: sheet-enter 160ms ease-out;
 }
 
 .sheet-header {
     flex-shrink: 0;
-    padding: 0.75rem 1rem 0;
+    padding: var(--gap) var(--pad) 0;
     touch-action: none;
 }
 
@@ -212,7 +231,7 @@ onBeforeUnmount(() => {
     height: 0.25rem;
     margin: 0 auto 0.5rem;
     border-radius: 1rem;
-    background: #64748b;
+    background: var(--muted);
 }
 
 .sheet-heading {
@@ -222,14 +241,14 @@ onBeforeUnmount(() => {
 }
 
 .sheet-heading h2 {
-    font-size: 1rem;
+    font-size: 1.125rem;
     font-weight: 600;
 }
 
 .sheet-heading h2 span {
     margin-left: 0.375rem;
-    color: #94a3b8;
-    font-size: 0.75rem;
+    color: var(--muted);
+    font-size: 0.875rem;
     font-weight: 400;
 }
 
@@ -237,130 +256,89 @@ onBeforeUnmount(() => {
     width: 2.75rem;
     height: 2.75rem;
     border-radius: 0.5rem;
-    color: #cbd5e1;
     font-size: 1.5rem;
 }
 
 .sheet-search {
     flex-shrink: 0;
-    padding: 0.5rem 1rem;
+    padding: var(--gap) var(--pad);
 }
 
 .sheet-search input {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.5rem 0.75rem;
-    border: 1px solid #475569;
+    border: 1px solid var(--line);
     border-radius: 0.625rem;
-    background: #1f2937;
-    font-size: 1rem;
+    background: var(--raised);
 }
 
 .sheet-list {
     min-height: 0;
-    padding: 0.5rem 0.75rem max(0.75rem, env(safe-area-inset-bottom));
+    padding: 0 var(--pad) max(var(--pad), env(safe-area-inset-bottom));
     overflow-y: auto;
     overscroll-behavior: contain;
 }
 
-.sheet-list button {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    width: 100%;
-    min-height: 3rem;
-    padding: 0.75rem;
+.group {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: var(--gap);
+    padding: var(--pad) 0;
+    border-top: 1px solid var(--line);
+}
+
+.group button {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
     border: 1px solid transparent;
-    border-radius: 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--raised);
     text-align: left;
     overflow-wrap: anywhere;
 }
 
-.sheet-list button[aria-selected="true"] {
-    border-color: #8b5cf6;
-    background: rgb(139 92 246 / 20%);
-    color: #ddd6fe;
+.group button:hover {
+    background: var(--hover);
 }
 
-.sheet-list svg {
-    flex: 0 0 1.125rem;
-    width: 1.125rem;
-    height: 1.125rem;
+.group button[aria-selected="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
 }
 
 .sheet-list p {
     padding: 1.5rem 0.75rem;
-    color: #94a3b8;
+    color: var(--muted);
     text-align: center;
-}
-
-.sheet-close:focus-visible,
-.sheet-search input:focus-visible,
-.sheet-list button:focus-visible {
-    outline: 2px solid #c4b5fd;
-    outline-offset: -2px;
-}
-
-.option-position {
-    flex: 0 0 2rem;
-    color: #94a3b8;
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-}
-
-.option-label {
-    flex: 1;
-    min-width: 0;
 }
 
 @keyframes sheet-enter {
     from {
-        transform: translateY(2rem);
+        transform: translateY(1rem);
         opacity: 0;
     }
 }
 
-
-@keyframes picker-enter {
-    from {
-        transform: translateY(0.5rem);
-        opacity: 0;
-    }
-}
-
-@media (min-width: 1152px) {
-    .animation-sheet.is-fullscreen {
-        inset: auto auto max(7.75rem, calc(env(safe-area-inset-bottom) + 6.75rem)) max(0.75rem, env(safe-area-inset-left));
-        width: min(30rem, calc(100vw - 1.5rem));
-        max-width: none;
-        max-height: min(38rem, 65dvh, calc(100dvh - 8.5rem));
-        margin: 0;
+@media (min-width: 1024px) {
+    .animation-sheet {
+        inset: auto 0 4.75rem;
+        width: min(62rem, calc(100vw - 2rem));
     }
 
-    .is-fullscreen .sheet-panel {
-        max-height: min(38rem, 65dvh, calc(100dvh - 8.5rem));
-        border-bottom: 1px solid #374151;
+    .sheet-panel {
         border-radius: 1rem;
-        animation: picker-enter 160ms ease-out;
     }
 
-    .is-fullscreen .sheet-handle {
+    .sheet-handle {
         display: none;
-    }
-
-    .is-fullscreen .sheet-header {
-        padding-top: 0.25rem;
-    }
-
-    .is-fullscreen .sheet-search {
-        padding-block: 0.25rem;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .sheet-panel,
-    .is-fullscreen .sheet-panel {
+    .sheet-panel {
         animation: none;
     }
 }

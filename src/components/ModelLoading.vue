@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref } from "vue";
 
 import { resolveAssetUrl } from "@/data/dataOrigin";
+import { t } from "@/i18n";
 
 defineProps<{
     error: string
@@ -51,14 +52,14 @@ onBeforeUnmount(() => {
     <div class="model-loading absolute inset-0 z-20" role="status" aria-live="polite">
         <div v-if="error" class="loading-error">
             <span>{{ error }}</span>
-            <button type="button" @click="$emit('retry')">Retry model</button>
+            <button type="button" @click="$emit('retry')">{{ t("loading.retry") }}</button>
         </div>
         <div
             v-else
             v-show="visible && (imageReady || imageFailed)"
             class="loading-content"
         >
-            <span class="sr-only">Loading model…</span>
+            <span class="sr-only">{{ t("loading.label") }}</span>
             <img
                 v-if="!imageFailed"
                 class="loading-circle"
@@ -72,7 +73,7 @@ onBeforeUnmount(() => {
                 @load="imageLoaded"
             >
             <span class="loading-caption" aria-hidden="true">
-                Loading<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>
+                {{ t("loading.caption") }}<span class="loading-dots"><span>.</span><span>.</span><span>.</span></span>
             </span>
         </div>
     </div>
@@ -136,7 +137,7 @@ onBeforeUnmount(() => {
     justify-content: center;
     gap: 1rem;
     padding: 1rem;
-    background: #111827;
+    background: var(--surface);
     min-width: 0;
     max-width: 100%;
 }

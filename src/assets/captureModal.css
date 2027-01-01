@@ -5,9 +5,9 @@
     margin: auto;
     padding: 1rem;
     overflow-y: auto;
-    border: 1px solid #4b5563;
+    border: 1px solid var(--line);
     border-radius: 0.75rem;
-    background: #111827;
+    background: var(--surface);
     color: #f9fafb;
 }
 
@@ -47,7 +47,7 @@ h2 {
     padding: 0.5rem;
     border: 1px solid #6b7280;
     border-radius: 0.25rem;
-    background: #1f2937;
+    background: var(--raised);
 }
 
 .options {
@@ -87,8 +87,8 @@ h2 {
     max-width: 100%;
     max-height: 50dvh;
     object-fit: contain;
-    background-color: #374151;
-    background-image: conic-gradient(#4b5563 25%, transparent 0 50%, #4b5563 0 75%, transparent 0);
+    background-color: var(--hover);
+    background-image: conic-gradient(var(--line) 25%, transparent 0 50%, var(--line) 0 75%, transparent 0);
     background-size: 1.25rem 1.25rem;
     outline: 1px solid #9ca3af;
     box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 35%);
@@ -96,7 +96,7 @@ h2 {
 
 .preview p {
     padding: 0.75rem;
-    background: #111827;
+    background: var(--surface);
 }
 
 footer {
@@ -107,7 +107,7 @@ footer {
 button {
     padding: 0.5rem 0.75rem;
     border-radius: 0.25rem;
-    background: #4f35f4;
+    background: var(--accent);
     cursor: pointer;
 }
 
@@ -134,7 +134,7 @@ input:focus-visible {
 }
 
 .close-button:hover {
-    background: #374151;
+    background: var(--hover);
     color: white;
 }
 

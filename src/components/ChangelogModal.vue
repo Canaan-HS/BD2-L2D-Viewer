@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import changelog from "@/utils/changelog";
+import { vBackdrop } from "@/utils/closeOnBackdrop";
+import { locale, t } from "@/i18n";
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -14,7 +16,7 @@ const history = ref<HTMLDivElement | null>(null);
 const search = ref("");
 const visibleCount = ref(batchSize);
 
-const dateFormat = new Intl.DateTimeFormat("en", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const dateFormat = new Intl.DateTimeFormat(locale.value, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const updates = changelog.map((entry, index) => {
     const [day, month, year] = entry.date.split("/").map(Number);
     const date = new Date(Date.UTC(year, month - 1, day));
@@ -36,25 +38,6 @@ const filteredUpdates = computed(() => {
 
 const visibleUpdates = computed(() => filteredUpdates.value.slice(0, visibleCount.value));
 
-let backdropPress = false;
-
-function isBackdrop(event: MouseEvent) {
-    const element = dialog.value;
-    if (!element || event.target !== element)
-        return false;
-
-    const bounds = element.getBoundingClientRect();
-    return event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom;
-}
-
-function closeOnBackdrop(event: MouseEvent) {
-    const startedOutside = backdropPress;
-    backdropPress = false;
-
-    if (startedOutside && isBackdrop(event))
-        emit("close");
-}
-
 watch(search, () => {
     visibleCount.value = batchSize;
     if (history.value)
@@ -69,21 +52,19 @@ onBeforeUnmount(() => dialog.value?.close());
     <Teleport to="body">
         <dialog
             ref="dialog"
+            v-backdrop="() => emit('close')"
             class="changelog-dialog"
             aria-labelledby="changelog-title"
             @cancel.prevent="emit('close')"
             @keydown.stop
-            @pointerdown="backdropPress = $event.button === 0 && isBackdrop($event)"
-            @pointercancel="backdropPress = false"
-            @click="closeOnBackdrop"
         >
             <header>
                 <div class="heading">
                     <div>
-                        <h2 id="changelog-title">Changelog</h2>
-                        <p>New additions, improvements and fixes.</p>
+                        <h2 id="changelog-title">{{ t("changelog.title") }}</h2>
+                        <p>{{ t("changelog.subtitle") }}</p>
                     </div>
-                    <button class="close" type="button" aria-label="Close changelog" @click="emit('close')">
+                    <button class="close" type="button" :aria-label="t('common.close')" @click="emit('close')">
                         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                             <path d="M6 6l12 12M18 6L6 18" />
                         </svg>
@@ -94,7 +75,7 @@ onBeforeUnmount(() => dialog.value?.close());
                         <circle cx="10.5" cy="10.5" r="6.5" />
                         <path d="m16 16 4 4" />
                     </svg>
-                    <input v-model="search" type="search" placeholder="Search updates..." aria-label="Search changelog">
+                    <input v-model="search" type="search" :placeholder="t('changelog.search')" :aria-label="t('changelog.search')">
                 </label>
             </header>
 
@@ -102,24 +83,24 @@ onBeforeUnmount(() => dialog.value?.close());
                 <article v-for="entry in visibleUpdates" :key="entry.id" class="release" :class="{ latest: entry.id === 0 }">
                     <div class="release-heading">
                         <h3><time :datetime="entry.iso">{{ entry.label }}</time></h3>
-                        <span v-if="entry.id === 0" class="latest-label">Latest</span>
+                        <span v-if="entry.id === 0" class="latest-label">{{ t("changelog.latest") }}</span>
                     </div>
                     <ul>
                         <li v-for="(change, index) in entry.changes" :key="index">{{ change }}</li>
                     </ul>
                 </article>
-                <p v-if="!filteredUpdates.length" class="empty">No updates match your search.</p>
+                <p v-if="!filteredUpdates.length" class="empty">{{ t("changelog.none") }}</p>
                 <button v-if="visibleUpdates.length < filteredUpdates.length" class="older" type="button" @click="visibleCount += batchSize">
-                    Show older updates
+                    {{ t("changelog.older") }}
                 </button>
             </div>
 
             <footer>
-                <span aria-live="polite">{{ visibleUpdates.length }} of {{ filteredUpdates.length }} updates</span>
+                <span aria-live="polite">{{ t("changelog.count", { shown: visibleUpdates.length, total: filteredUpdates.length }) }}</span>
                 <p>
-                    Support future updates on
+                    {{ t("changelog.support") }}
                     <a href="https://ko-fi.com/jelosus1" target="_blank" rel="noopener noreferrer">Ko-Fi</a>
-                    or <a href="https://www.patreon.com/cw/jelosus1" target="_blank" rel="noopener noreferrer">Patreon</a>.
+                    / <a href="https://www.patreon.com/cw/jelosus1" target="_blank" rel="noopener noreferrer">Patreon</a>
                 </p>
             </footer>
         </dialog>
@@ -133,9 +114,9 @@ onBeforeUnmount(() => dialog.value?.close());
     margin: auto;
     padding: 0;
     overflow: hidden;
-    border: 1px solid #334155;
+    border: 1px solid var(--line);
     border-radius: 1rem;
-    background: #111827;
+    background: var(--surface);
     color: #f1f5f9;
     box-shadow: 0 24px 80px rgb(0 0 0 / 40%);
 }
@@ -152,7 +133,7 @@ onBeforeUnmount(() => dialog.value?.close());
 header {
     flex-shrink: 0;
     padding: 1.25rem;
-    border-bottom: 1px solid #334155;
+    border-bottom: 1px solid var(--line);
     background: linear-gradient(120deg, rgb(124 58 237 / 12%), transparent);
 }
 
@@ -191,7 +172,7 @@ h2 {
 
 .close:hover,
 .older:hover {
-    background: #374151;
+    background: var(--hover);
     color: white;
 }
 
@@ -206,9 +187,9 @@ svg {
     gap: 0.625rem;
     margin-top: 1rem;
     padding: 0.625rem 0.75rem;
-    border: 1px solid #475569;
+    border: 1px solid var(--line);
     border-radius: 0.625rem;
-    background: #1f2937;
+    background: var(--raised);
     color: #94a3b8;
 }
 
@@ -235,9 +216,9 @@ svg {
 
 .release {
     padding: 1rem;
-    border: 1px solid #334155;
+    border: 1px solid var(--line);
     border-radius: 0.75rem;
-    background: #1f2937;
+    background: var(--raised);
 }
 
 .release + .release {
@@ -297,7 +278,7 @@ li::before {
     width: 100%;
     margin-top: 1rem;
     padding: 0.75rem;
-    border: 1px solid #475569;
+    border: 1px solid var(--line);
     border-radius: 0.625rem;
     color: #ddd6fe;
 }
@@ -315,7 +296,7 @@ footer {
     justify-content: space-between;
     gap: 0.5rem 1rem;
     padding: 0.875rem 1.25rem;
-    border-top: 1px solid #334155;
+    border-top: 1px solid var(--line);
     color: #94a3b8;
     font-size: 0.75rem;
 }

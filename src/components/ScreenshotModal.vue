@@ -2,6 +2,8 @@
 import type { BackgroundImagePlacement, ScreenshotOptions } from "@/scene/captureScreenshot";
 
 import { validateScreenshotSize } from "@/scene/captureScreenshot";
+import { vBackdrop } from "@/utils/closeOnBackdrop";
+import { t } from "@/i18n";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 const props = defineProps<{
@@ -47,7 +49,11 @@ function clearPreview() {
     if (preview.value)
         URL.revokeObjectURL(preview.value);
     if (downloadUrl)
-        URL.revokeObjectURL(downloadUrl);
+    {
+        // Revoked late: the dialog closes right after starting the download.
+        const url = downloadUrl;
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
 
     preview.value = "";
     downloadUrl = "";
@@ -110,6 +116,7 @@ async function download() {
         link.href = downloadUrl;
         link.download = `${props.filename}-${width.value}x${height.value}.png`;
         link.click();
+        emit("close");
     }
     catch (reason)
     {
@@ -153,16 +160,17 @@ onBeforeUnmount(() => {
     <Teleport to="body">
         <dialog
             ref="dialog"
+            v-backdrop="() => emit('close')"
             class="screenshot-dialog capture-dialog"
             aria-labelledby="screenshot-title"
             @cancel.prevent="emit('close')"
         >
             <header>
-                <h2 id="screenshot-title">Screenshot</h2>
+                <h2 id="screenshot-title">{{ t("shot.title") }}</h2>
                 <button
                     class="close-button"
                     type="button"
-                    aria-label="Close screenshot"
+                    :aria-label="t('common.close')"
                     @click="emit('close')"
                 >
                     <svg
@@ -182,30 +190,30 @@ onBeforeUnmount(() => {
                 <img
                     v-if="preview"
                     :src="preview"
-                    alt="Screenshot preview"
+                    :alt="t('shot.alt')"
                     :width="width"
                     :height="height"
                 >
-                <p v-else role="status">{{ validation || error || "Preparing preview…" }}</p>
+                <p v-else role="status">{{ validation || error || t("shot.preparing") }}</p>
             </div>
 
             <div class="dimensions">
                 <label>
-                    Width (px)
+                    {{ t("shot.width") }}
                     <input v-model.number="width" type="number" min="1" max="4096" step="1" :disabled="saving">
                 </label>
                 <label>
-                    Height (px)
+                    {{ t("shot.height") }}
                     <input v-model.number="height" type="number" min="1" max="4096" step="1" :disabled="saving">
                 </label>
             </div>
 
             <div class="options">
-                <label><input v-model="transparent" type="checkbox" :disabled="saving"> Transparent background</label>
-                <label><input v-model="currentCamera" type="checkbox" :disabled="saving"> Use current camera</label>
+                <label><input v-model="transparent" type="checkbox" :disabled="saving"> {{ t("shot.transparent") }}</label>
+                <label><input v-model="currentCamera" type="checkbox" :disabled="saving"> {{ t("shot.camera") }}</label>
             </div>
 
-            <p class="hint">Downloads use the selected resolution. Scene backgrounds remain in transparent images.</p>
+            <p class="hint">{{ t("shot.hint") }}</p>
 
             <footer>
                 <span>{{ width }} × {{ height }} px · PNG</span>
@@ -214,7 +222,7 @@ onBeforeUnmount(() => {
                     :disabled="busy || saving || !preview || !!validation || !!error"
                     @click="download"
                 >
-                    {{ saving ? "Preparing PNG..." : "Download" }}
+                    {{ t(saving ? "shot.preparingPng" : "common.download") }}
                 </button>
             </footer>
         </dialog>

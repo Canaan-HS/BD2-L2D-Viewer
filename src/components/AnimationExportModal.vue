@@ -5,6 +5,8 @@ import type { AnimationExportOptions } from "@/scene/exportAnimation";
 import type { FrameArchiveEstimate } from "@/utils/estimateFrameArchive";
 
 import { validateScreenshotSize } from "@/scene/captureScreenshot";
+import { vBackdrop } from "@/utils/closeOnBackdrop";
+import { t } from "@/i18n";
 import { animationFrameCount, exportAnimation, validateAnimationExport } from "@/scene/exportAnimation";
 import { estimateFrameArchive, formatArchiveBytes } from "@/utils/estimateFrameArchive";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -93,7 +95,11 @@ const frameCount = computed(() => animationFrameCount(options.value));
 
 function clearResult() {
     if (resultUrl.value)
-        URL.revokeObjectURL(resultUrl.value);
+    {
+        // Revoked late: the dialog closes right after starting the download.
+        const url = resultUrl.value;
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
 
     resultUrl.value = "";
     resultMime.value = "";
@@ -176,7 +182,7 @@ function refresh() {
                 seconds.value = Math.min(300, created.duration / props.speed);
 
             canvasHost.value!.replaceChildren(created.canvas);
-            created.canvas.setAttribute("aria-label", "Animation frame preview");
+            created.canvas.setAttribute("aria-label", t("export.frameAlt"));
             created.render(0);
         }
         catch (reason)
@@ -201,6 +207,7 @@ function download() {
     link.href = resultUrl.value;
     link.download = `${props.filename}-${width.value}x${height.value}.${extension}`;
     link.click();
+    emit("close");
 }
 
 async function prepare(save: boolean) {
@@ -224,7 +231,7 @@ async function prepare(save: boolean) {
     busy.value = true;
     error.value = "";
     progress.value = 0;
-    message.value = kind.value === "frames" ? "Preparing ZIP" : "Preparing animation";
+    message.value = t(kind.value === "frames" ? "export.preparingZip" : "export.preparingAnimation");
 
     try
     {
@@ -245,7 +252,7 @@ async function prepare(save: boolean) {
         resultUrl.value = URL.createObjectURL(blob);
 
         if (fallback)
-            fallbackNotice.value = `WebCodecs is unavailable in this browser; exported as ${blob.type.includes("mp4") ? "MP4" : "WebM"} via MediaRecorder${options.value.transparent && !blob.type.includes("mp4") ? " (alpha is not preserved)" : ""}.`;
+            fallbackNotice.value = `${t("export.fallback", { type: blob.type.includes("mp4") ? "MP4" : "WebM" })}${options.value.transparent && !blob.type.includes("mp4") ? ` ${t("export.noAlpha")}` : ""}`;
 
         if (save)
         {
@@ -288,7 +295,7 @@ async function estimateSize() {
     busy.value = true;
     error.value = "";
     progress.value = 0;
-    message.value = "Estimating ZIP size";
+    message.value = t("export.estimating");
 
     try
     {
@@ -371,16 +378,17 @@ onBeforeUnmount(() => {
     <Teleport to="body">
         <dialog
             ref="dialog"
+            v-backdrop="() => !busy && emit('close')"
             class="capture-dialog animation-dialog"
             aria-labelledby="animation-export-title"
             @cancel.prevent="emit('close')"
         >
             <header>
-                <h2 id="animation-export-title">Export animation</h2>
+                <h2 id="animation-export-title">{{ t("export.title") }}</h2>
                 <button
                     class="close-button"
                     type="button"
-                    aria-label="Close animation export"
+                    :aria-label="t('common.close')"
                     @click="emit('close')"
                 >
                     <svg
@@ -412,10 +420,10 @@ onBeforeUnmount(() => {
                     playsinline
                     preload="metadata"
                 ></video>
-                <p v-if="!source">{{ error || validation || "Preparing preview…" }}</p>
+                <p v-if="!source">{{ error || validation || t("shot.preparing") }}</p>
             </div>
             <label v-if="source && !(resultUrl && kind === 'animation')" class="frame-position">
-                Preview frame · {{ time.toFixed(2) }} s
+                {{ t("export.previewFrame", { time: time.toFixed(2) }) }}
                 <input
                     v-model.number="time"
                     type="range"
@@ -430,79 +438,79 @@ onBeforeUnmount(() => {
             <fieldset class="export-settings" :disabled="busy">
                 <div class="dimensions">
                     <label>
-                        Export
-                        <select v-model="kind" aria-label="Export type">
-                            <option value="animation">Animation</option>
-                            <option value="frames">Frames (ZIP)</option>
+                        {{ t("export.type") }}
+                        <select v-model="kind">
+                            <option value="animation">{{ t("export.animation") }}</option>
+                            <option value="frames">{{ t("export.frames") }}</option>
                         </select>
                     </label>
                     <label v-if="kind === 'animation'">
-                        Format
-                        <select v-model="format" aria-label="Video format">
+                        {{ t("export.format") }}
+                        <select v-model="format">
                             <option v-if="hasWebCodecs" value="mp4">MP4</option>
                             <option value="webm">WebM</option>
                         </select>
                     </label>
                     <label>
-                        Width (px)
+                        {{ t("shot.width") }}
                         <input v-model.number="width" type="number" min="1" max="4096" step="1">
                     </label>
                     <label>
-                        Height (px)
+                        {{ t("shot.height") }}
                         <input v-model.number="height" type="number" min="1" max="4096" step="1">
                     </label>
                     <label>
-                        Frame rate
-                        <select v-model.number="fps" aria-label="Frame rate">
+                        {{ t("export.fps") }}
+                        <select v-model.number="fps">
                             <option :value="24">24 FPS</option>
                             <option :value="30">30 FPS</option>
                             <option :value="60">60 FPS</option>
                         </select>
                     </label>
                     <label v-if="kind === 'animation' && voiceLines.length">
-                        Voice line
-                        <select v-model="voiceLineId" :disabled="!includeAudio" aria-label="Voice line">
+                        {{ t("export.voice") }}
+                        <select v-model="voiceLineId" :disabled="!includeAudio">
                             <option v-for="line in voiceLines" :key="line.id" :value="line.id">{{ line.label }}</option>
                         </select>
                     </label>
                     <label v-if="source?.finite">
-                        Duration (s)
+                        {{ t("export.duration") }}
                         <input :value="duration.toFixed(3)" type="number" readonly>
                     </label>
                     <label v-else>
-                        Duration (s)
+                        {{ t("export.duration") }}
                         <input v-model.number="seconds" type="number" min="0.01" max="300" step="0.1">
                     </label>
                 </div>
                 <div class="options">
                     <label>
                         <input v-model="transparent" type="checkbox" :disabled="!alphaAllowed">
-                        Transparent background
+                        {{ t("shot.transparent") }}
                     </label>
                     <label>
                         <input v-model="currentCamera" type="checkbox">
-                        Use current camera
+                        {{ t("shot.camera") }}
                     </label>
                     <label>
                         <input v-model="audioChecked" type="checkbox" :disabled="kind === 'frames' || !source?.audio.cues.length">
-                        Include audio
+                        {{ t("export.audio") }}
                     </label>
                 </div>
             </fieldset>
 
-            <p class="hint">{{ kind === "frames" ? "PNG frames are bundled in a ZIP." : "Preview prepares the playable video. Download uses the same file." }} Scene backgrounds remain in transparent exports.</p>
-            <p v-if="kind === 'animation' && voiceLines.length && includeAudio" class="hint">The selected voice line plays once from the start.</p>
-            <p v-if="source && kind === 'animation' && !source.audio.cues.length" class="hint">No audio is associated with this animation.</p>
+            <p class="hint">{{ t(kind === "frames" ? "export.framesHint" : "export.videoHint") }}</p>
+            <p v-if="kind === 'animation' && voiceLines.length && includeAudio" class="hint">{{ t("export.voiceHint") }}</p>
+            <p v-if="source && kind === 'animation' && !source.audio.cues.length" class="hint">{{ t("export.noAudio") }}</p>
             <div v-if="kind === 'frames' && source && !validation" class="archive-size" aria-live="polite">
 
-                <span>{{ frameCount.toLocaleString() }} PNG frames</span>
-                <strong v-if="resultBytes">ZIP size: {{ formatArchiveBytes(resultBytes) }}</strong>
+                <span>{{ t("export.frameCount", { n: frameCount.toLocaleString() }) }}</span>
+                <strong v-if="resultBytes">{{ t("export.zipSize", { size: formatArchiveBytes(resultBytes) }) }}</strong>
                 <template v-else-if="archiveEstimate">
-                    <strong>Estimated ZIP: ~{{ formatArchiveBytes(archiveEstimate.bytes) }}</strong>
-                    <span>Based on {{ archiveEstimate.samples }} sampled {{ archiveEstimate.samples === 1 ? "frame" : "frames" }}. Final size may differ.</span>
+                    <strong>{{ t("export.estimated", { size: formatArchiveBytes(archiveEstimate.bytes) }) }}</strong>
+                    <span>{{ t("export.samples", { n: archiveEstimate.samples }) }}</span>
                 </template>
-                <span v-else>Estimate the ZIP size before downloading.</span>
-                <p v-if="(resultBytes || archiveEstimate?.bytes || 0) >= 1024 ** 3" class="archive-warning">Large archives may exceed your browser's size or memory limits.</p>
+                <span v-else>{{ t("export.estimateFirst") }}</span>
+                <p v-if="(resultBytes || archiveEstimate?.bytes || 0) >= 1024 ** 3" class="archive-warning">{{ t("export.large") }}</p>
             </div>
 
             <p v-if="error || validation" class="export-error" role="alert">{{ error || validation }}</p>
@@ -513,15 +521,15 @@ onBeforeUnmount(() => {
             <footer>
                 <span>{{ width }} × {{ height }} px · {{ fps }} FPS · {{ duration > 0 ? duration.toFixed(2) : "0.00" }} s · {{ speed }}×</span>
                 <div class="export-actions">
-                    <button v-if="busy" type="button" @click="job?.abort()">Cancel</button>
+                    <button v-if="busy" type="button" @click="job?.abort()">{{ t("common.cancel") }}</button>
                     <template v-else>
-                        <button v-if="kind === 'animation'" type="button" :disabled="preparing || !source || !!validation" @click="prepare(false)">{{ resultUrl ? "Play preview" : "Preview" }}</button>
+                        <button v-if="kind === 'animation'" type="button" :disabled="preparing || !source || !!validation" @click="prepare(false)">{{ t(resultUrl ? "export.playPreview" : "export.preview") }}</button>
                         <button
                             type="button"
                             :disabled="preparing || !source || !!validation"
                             @click="kind === 'frames' && !archiveEstimate ? estimateSize() : prepare(true)"
                         >
-                            {{ kind === "frames" && !archiveEstimate ? "Estimate size" : "Download" }}
+                            {{ t(kind === "frames" && !archiveEstimate ? "export.estimate" : "common.download") }}
                         </button>
                     </template>
                 </div>

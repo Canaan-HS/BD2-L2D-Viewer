@@ -2,13 +2,15 @@
 import type { SceneLayers } from "@/scene/createSceneLayers";
 
 import { computed, ref, watch } from "vue";
+import { t } from "@/i18n";
 
 const props = defineProps<{
     layers?: SceneLayers;
-    disabled: boolean
+    disabled: boolean;
 }>();
 
 const filter = ref("");
+const hidden = computed(() => new Set(props.layers?.state.hidden));
 
 const items = computed(() => {
     const terms = filter.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -23,14 +25,13 @@ watch(() => props.layers, () => {
 </script>
 
 <template>
-    <div class="layer-panel flex min-h-0 flex-1 flex-col gap-2">
-        <label class="flex flex-col gap-2">
-            Layers
-            <input v-model="filter" :disabled="disabled" type="search" placeholder="Filter layers..." aria-label="Filter layers">
-        </label>
-        <button type="button" :disabled="disabled" @click="layers?.reset()">Show all</button>
-        <div class="layer-list min-h-0 flex-1 overflow-y-auto sidebar-scroll">
-            <p v-if="!items.length">No layers found.</p>
+    <div class="layer-panel">
+        <div class="tools">
+            <input v-model="filter" class="field" :disabled="disabled" type="search" :placeholder="t('layers.filter')" :aria-label="t('layers.filter')">
+            <button type="button" class="btn" :disabled="disabled" @click="layers?.reset()">{{ t("layers.showAll") }}</button>
+        </div>
+        <div class="list scroll">
+            <p v-if="!items.length">{{ t("layers.none") }}</p>
             <label
                 v-for="item in items"
                 :key="item.id"
@@ -39,7 +40,7 @@ watch(() => props.layers, () => {
                 @mouseleave="layers?.setPreview('')"
                 @click="!disabled && layers?.setSelected(item.id)"
             >
-                <input type="checkbox" :disabled="disabled" :checked="!layers?.state.hidden.includes(item.id)" @change="layers?.setVisible(item.id, ($event.target as HTMLInputElement).checked)">
+                <input type="checkbox" :disabled="disabled" :checked="!hidden.has(item.id)" @click.stop @change="layers?.setVisible(item.id, ($event.target as HTMLInputElement).checked)">
                 <span :title="item.label">{{ item.label }}</span>
             </label>
         </div>
@@ -47,66 +48,49 @@ watch(() => props.layers, () => {
 </template>
 
 <style scoped>
-.layer-panel > label,
-.layer-panel > button {
-    flex-shrink: 0;
+.layer-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 0;
 }
 
-.layer-panel input[type="search"],
-.layer-panel button {
+.tools {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.tools input {
+    flex: 1;
     min-width: 0;
-    padding: 0.5rem;
-    border-radius: 0.25rem;
-    background: #374151;
-    color: white;
 }
 
-.layer-panel > div > label {
+.list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.list label {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.375rem;
-    border-radius: 0.25rem;
+    padding: 0.3125rem 0.5rem;
+    border-radius: 0.375rem;
     cursor: pointer;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1.75rem;
 }
 
-.layer-panel span {
+.list span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.layer-panel .selected {
-    background: #374151;
-}
-
-@media (max-width: 1151px) {
-    .layer-panel {
-        flex: none;
-    }
-
-    .layer-panel .layer-list {
-        max-height: min(16rem, 35dvh);
-        overscroll-behavior: contain;
-        touch-action: pan-y;
-    }
-
-    .layer-panel > div > label,
-    .layer-panel input[type="search"],
-    .layer-panel > button {
-        min-height: 2.75rem;
-    }
-
-    .layer-panel > div > label {
-        gap: 0.75rem;
-        padding: 0.5rem;
-    }
-
-    .layer-panel input[type="checkbox"] {
-        flex-shrink: 0;
-        width: 1.125rem;
-        height: 1.125rem;
-        accent-color: #a78bfa;
-    }
+.list label:hover,
+.list .selected {
+    background: var(--raised);
 }
 </style>

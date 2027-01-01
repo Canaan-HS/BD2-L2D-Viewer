@@ -3,6 +3,8 @@ import KoFiIcon from "@/components/icons/KoFiIcon.vue";
 import PatreonIcon from "@/components/icons/PatreonIcon.vue";
 
 import { loadSupporters, type Supporters } from "@/data/loadSupporters";
+import { vBackdrop } from "@/utils/closeOnBackdrop";
+import { locale, t } from "@/i18n";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 const emit = defineEmits<{
@@ -16,36 +18,18 @@ const error = ref("");
 const search = ref("");
 
 const groups = computed(() => [
-    { title: "Patreon members", icon: PatreonIcon, members: supporters.value?.patreon ?? [], className: "patreon" },
-    { title: "Ko-fi donors", icon: KoFiIcon, members: (supporters.value?.kofi ?? []).map(name => ({ name, tier: "" })), className: "kofi" }
+    { title: t("supporters.patreon"), icon: PatreonIcon, members: supporters.value?.patreon ?? [], className: "patreon" },
+    { title: t("supporters.kofi"), icon: KoFiIcon, members: (supporters.value?.kofi ?? []).map(name => ({ name, tier: "" })), className: "kofi" }
 ].map(group => ({
     ...group,
     visible: group.members.filter(member => `${member.name} ${member.tier}`.toLowerCase().includes(search.value.trim().toLowerCase()))
 })));
 
-const updated = computed(() => supporters.value ? new Intl.DateTimeFormat("en", {
+const updated = computed(() => supporters.value ? new Intl.DateTimeFormat(locale.value, {
     day: "numeric", month: "long", year: "numeric", timeZone: "UTC"
 }).format(new Date(supporters.value.updatedAt)) : "");
 
 let request: AbortController | undefined;
-let backdropPress = false;
-
-function isBackdrop(event: MouseEvent) {
-    const element = dialog.value;
-    if (!element || event.target !== element)
-        return false;
-
-    const bounds = element.getBoundingClientRect();
-    return event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom;
-}
-
-function closeOnBackdrop(event: MouseEvent) {
-    const startedOutside = backdropPress;
-    backdropPress = false;
-
-    if (startedOutside && isBackdrop(event))
-        emit("close");
-}
 
 async function load() {
     request?.abort();
@@ -62,7 +46,7 @@ async function load() {
     catch
     {
         if (!current.signal.aborted)
-            error.value = "The supporter list could not be loaded. Please try again.";
+            error.value = t("supporters.failed");
     }
     finally
     {
@@ -84,15 +68,13 @@ onBeforeUnmount(() => {
 
 <template>
     <Teleport to="body">
-        <dialog ref="dialog" class="supporters-dialog" aria-labelledby="supporters-title" @cancel.prevent="emit('close')"
-            @keydown.stop @pointerdown="backdropPress = $event.button === 0 && isBackdrop($event)"
-            @pointercancel="backdropPress = false" @click="closeOnBackdrop">
+        <dialog ref="dialog" v-backdrop="() => emit('close')" class="supporters-dialog" aria-labelledby="supporters-title" @cancel.prevent="emit('close')" @keydown.stop>
             <header>
                 <div>
-                    <h2 id="supporters-title">Supporters</h2>
-                    <p>Thank you for helping keep the viewer growing!</p>
+                    <h2 id="supporters-title">{{ t("header.supporters") }}</h2>
+                    <p>{{ t("supporters.thanks") }}</p>
                 </div>
-                <button class="close" type="button" aria-label="Close supporters" autofocus @click="emit('close')">
+                <button class="close" type="button" :aria-label="t('common.close')" autofocus @click="emit('close')">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
                         <path d="m6 6 12 12M18 6 6 18" />
                     </svg>
@@ -100,15 +82,15 @@ onBeforeUnmount(() => {
             </header>
 
             <div class="content sidebar-scroll" :aria-busy="loading">
-                <p v-if="loading" class="status" role="status">Loading supporters…</p>
+                <p v-if="loading" class="status" role="status">{{ t("supporters.loading") }}</p>
                 <div v-else-if="error" class="status" role="alert">
                     <p>{{ error }}</p>
-                    <button class="retry" type="button" @click="load">Try again</button>
+                    <button class="retry" type="button" @click="load">{{ t("common.retry") }}</button>
                 </div>
                 <template v-else>
                     <label class="search">
-                        <span class="sr-only">Search supporters</span>
-                        <input v-model="search" type="search" placeholder="Search supporters...">
+                        <span class="sr-only">{{ t("supporters.search") }}</span>
+                        <input v-model="search" type="search" :placeholder="t('supporters.search')">
                     </label>
 
                     <section v-for="group in groups" :key="group.title" :class="group.className">
@@ -123,15 +105,15 @@ onBeforeUnmount(() => {
                                 <span v-if="member.tier" class="tier">{{ member.tier }}</span>
                             </li>
                         </ul>
-                        <p v-else class="empty">{{ search.trim() ? "No matching names." : "No supporters listed yet." }}</p>
+                        <p v-else class="empty">{{ t(search.trim() ? "supporters.noMatch" : "supporters.empty") }}</p>
                     </section>
 
-                    <p class="updated">Supporters list updated {{ updated }}.</p>
+                    <p class="updated">{{ t("supporters.updated", { date: updated }) }}</p>
                 </template>
             </div>
 
             <footer>
-                <span>Want to support future updates?</span>
+                <span>{{ t("supporters.want") }}</span>
                 <div class="support-links">
                     <a href="https://ko-fi.com/jelosus1" target="_blank" rel="noopener noreferrer"><KoFiIcon />Ko-fi</a>
                     <a href="https://www.patreon.com/cw/jelosus1" target="_blank" rel="noopener noreferrer"><PatreonIcon />Patreon</a>
@@ -148,9 +130,9 @@ onBeforeUnmount(() => {
     margin: auto;
     padding: 0;
     overflow: hidden;
-    border: 1px solid #334155;
+    border: 1px solid var(--line);
     border-radius: 1rem;
-    background: #111827;
+    background: var(--surface);
     color: #f1f5f9;
     box-shadow: 0 24px 80px rgb(0 0 0 / 40%);
 }
@@ -177,7 +159,7 @@ footer,
 header {
     justify-content: space-between;
     padding: 1.25rem;
-    border-bottom: 1px solid #334155;
+    border-bottom: 1px solid var(--line);
     background: linear-gradient(120deg, rgb(236 72 153 / 12%), transparent);
 }
 
@@ -222,7 +204,7 @@ svg {
 .close:hover,
 .support-links a:hover,
 .retry:hover {
-    background: #374151;
+    background: var(--hover);
     color: white;
 }
 
@@ -242,14 +224,14 @@ svg {
     width: 100%;
     min-height: 2.75rem;
     padding: 0.625rem 0.75rem;
-    border: 1px solid #475569;
+    border: 1px solid var(--line);
     border-radius: 0.625rem;
-    background: #1f2937;
+    background: var(--raised);
 }
 
 section {
     padding: 1rem;
-    border: 1px solid #334155;
+    border: 1px solid var(--line);
     border-radius: 0.75rem;
     background: rgb(30 41 59 / 60%);
 }
@@ -321,7 +303,7 @@ h3 {
 .retry {
     margin-top: 1rem;
     padding: 0.5rem 1rem;
-    border: 1px solid #475569;
+    border: 1px solid var(--line);
     border-radius: 0.5rem;
 }
 
@@ -329,7 +311,7 @@ footer {
     flex-wrap: wrap;
     justify-content: space-between;
     padding: 0.75rem 1.25rem;
-    border-top: 1px solid #334155;
+    border-top: 1px solid var(--line);
 }
 
 .support-links a {
